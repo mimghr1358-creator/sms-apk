@@ -1,0 +1,331 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.model.BankCard
+import com.example.ui.MainViewModel
+import com.example.ui.components.BankCardItem
+import com.example.util.NumberFormatUtils
+
+@Composable
+fun CardsAndSettingsScreen(
+    viewModel: MainViewModel,
+    onAddCardClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val cards by viewModel.allCards.collectAsState()
+    val rules by viewModel.allRules.collectAsState()
+
+    var showAddKeywordDialog by remember { mutableStateOf(false) }
+    var selectedCategoryForRule by remember { mutableStateOf("خرید") }
+    var newKeywordText by remember { mutableStateOf("") }
+    var showClearConfirmDialog by remember { mutableStateOf(false) }
+
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(16.dp)
+            .testTag("settings_screen"),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        // Bank Cards Section Header
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = "مدیریت کارت‌ها و حساب‌های بانکی",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                    )
+                    Text(
+                        text = "کارت‌های مختلف خود را ثبت و موجودی آنها را رصد کنید",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                FilledTonalButton(
+                    onClick = onAddCardClick,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.testTag("add_card_button")
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("کارت جدید")
+                }
+            }
+        }
+
+        // Bank Cards List
+        if (cards.isEmpty()) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Box(modifier = Modifier.padding(24.dp), contentAlignment = Alignment.Center) {
+                        Text("کارتی ثبت نشده است. روی 'کارت جدید' بزنید.")
+                    }
+                }
+            }
+        } else {
+            items(cards) { card ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    BankCardItem(
+                        card = card,
+                        onClick = {
+                            viewModel.selectedCardFilter.value = card.cardNumber
+                        },
+                        onDelete = { viewModel.deleteCard(card) }
+                    )
+                }
+            }
+        }
+
+        // Categorization Rules Management
+        item {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                text = "قوانین هوشمند دسته‌بندی پیامک",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                            )
+                            Text(
+                                text = "پیامک‌ها با این کلیدواژه‌ها به صورت خودکار تفکیک می‌شوند",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        IconButton(onClick = { showAddKeywordDialog = true }) {
+                            Icon(Icons.Default.AddCircleOutline, contentDescription = "افزودن کلیدواژه")
+                        }
+                    }
+
+                    rules.forEach { rule ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = "دسته: ${rule.categoryName}",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "کلیدواژه‌ها: ${rule.keywords}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    }
+                }
+            }
+        }
+
+        // Export Center Card
+        item {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "خروجی فایل اکسل (Excel / CSV)",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                    )
+                    Text(
+                        text = "می‌توانید تمامی تراکنش‌های ثبت شده را برای تحلیل‌های بیشتر و نگهداری فایل پشتیبان با فرمت اکسل ذخیره یا به اشتراک بگذارید.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = { viewModel.exportToExcel(context) },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1.2f)
+                        ) {
+                            Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("اشتراک‌گذاری اکسل")
+                        }
+
+                        OutlinedButton(
+                            onClick = { viewModel.copyCsv(context) },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("کپی داده‌ها")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Danger Zone: Clear Data
+        item {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.2f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "پاکسازی داده‌ها",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.error
+                        )
+                        Text(
+                            text = "حذف تمام تراکنش‌های ثبت شده از پایگاه داده محلی",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = { showClearConfirmDialog = true },
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("پاکسازی")
+                    }
+                }
+            }
+        }
+    }
+
+    // Add Keyword Dialog
+    if (showAddKeywordDialog) {
+        val categories = listOf("خرید", "انتقال", "درآمد", "هزینه", "سایر")
+        AlertDialog(
+            onDismissRequest = { showAddKeywordDialog = false },
+            title = { Text("افزودن کلیدواژه جدید به دسته‌بندی") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("دسته‌بندی هدف:")
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        categories.forEach { cat ->
+                            FilterChip(
+                                selected = selectedCategoryForRule == cat,
+                                onClick = { selectedCategoryForRule = cat },
+                                label = { Text(cat) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = newKeywordText,
+                        onValueChange = { newKeywordText = it },
+                        label = { Text("کلیدواژه (مثال: بامیلو، رفاه، تپسی)") },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (newKeywordText.isNotBlank()) {
+                            viewModel.addCategoryKeyword(selectedCategoryForRule, newKeywordText.trim())
+                            newKeywordText = ""
+                            showAddKeywordDialog = false
+                        }
+                    }
+                ) {
+                    Text("افزودن")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddKeywordDialog = false }) {
+                    Text("انصراف")
+                }
+            }
+        )
+    }
+
+    // Clear Confirm Dialog
+    if (showClearConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirmDialog = false },
+            title = { Text("آیا مطمئن هستید؟") },
+            text = { Text("تمامی تراکنش‌های ثبت شده پاک خواهند شد. این عملیات قابل بازگشت نیست.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.clearAllTransactions()
+                        showClearConfirmDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("بله، پاک شود")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirmDialog = false }) {
+                    Text("انصراف")
+                }
+            }
+        )
+    }
+}

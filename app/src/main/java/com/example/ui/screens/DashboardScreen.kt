@@ -1,0 +1,362 @@
+package com.example.ui.screens
+
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.model.BankCard
+import com.example.data.model.Transaction
+import com.example.ui.MainViewModel
+import com.example.ui.components.BankCardItem
+import com.example.ui.components.TransactionItemCard
+import com.example.ui.theme.*
+import com.example.util.NumberFormatUtils
+
+@Composable
+fun DashboardScreen(
+    viewModel: MainViewModel,
+    onNavigateToTab: (Int) -> Unit,
+    onSelectTransaction: (Transaction) -> Unit,
+    onAddCardClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val transactions by viewModel.allTransactions.collectAsState()
+    val cards by viewModel.allCards.collectAsState()
+
+    val totalIncome = transactions.filter { it.isDeposit }.sumOf { it.amount }
+    val totalExpense = transactions.filter { !it.isDeposit }.sumOf { it.amount }
+    val netBalance = totalIncome - totalExpense
+
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("dashboard_screen"),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        // 1. Overall Balance Card
+        item {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("summary_card"),
+                shape = RoundedCornerShape(24.dp),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(PrimaryDark, PrimaryBlue)
+                            )
+                        )
+                        .padding(20.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "تراز مالی کلی حساب‌ها",
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    color = Color.White.copy(alpha = 0.8f)
+                                )
+                            )
+                            Icon(
+                                imageVector = Icons.Default.AccountBalanceWallet,
+                                contentDescription = null,
+                                tint = Color.White.copy(alpha = 0.8f)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "${if (netBalance >= 0) "+" else ""}${NumberFormatUtils.formatWithCommas(netBalance)}",
+                                style = MaterialTheme.typography.headlineMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                            )
+                            Text(
+                                text = "تومان",
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    color = Color.White.copy(alpha = 0.8f)
+                                )
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(18.dp))
+
+                        // Income & Expense Sub-Row
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color.White.copy(alpha = 0.12f))
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            // Income
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .background(ColorIncome.copy(alpha = 0.3f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.ArrowDownward,
+                                        contentDescription = null,
+                                        tint = ColorIncomeLight,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                Column {
+                                    Text(
+                                        text = "کل واریز (درآمد)",
+                                        style = MaterialTheme.typography.labelSmall.copy(color = Color.White.copy(alpha = 0.7f), fontSize = 10.sp)
+                                    )
+                                    Text(
+                                        text = "${NumberFormatUtils.formatWithCommas(totalIncome)} تومان",
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    )
+                                }
+                            }
+
+                            VerticalDivider(modifier = Modifier.height(28.dp), color = Color.White.copy(alpha = 0.2f))
+
+                            // Expense
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .background(ColorExpense.copy(alpha = 0.3f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.ArrowUpward,
+                                        contentDescription = null,
+                                        tint = ColorExpenseLight,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        text = "کل برداشت (هزینه)",
+                                        style = MaterialTheme.typography.labelSmall.copy(color = Color.White.copy(alpha = 0.7f), fontSize = 10.sp)
+                                    )
+                                    Text(
+                                        text = "${NumberFormatUtils.formatWithCommas(totalExpense)} تومان",
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Quick Action Buttons
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                // Parse SMS button
+                Button(
+                    onClick = { onNavigateToTab(2) }, // Tab 2 = SmsParser
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
+                    modifier = Modifier.weight(1f).testTag("quick_add_sms_button")
+                ) {
+                    Icon(imageVector = Icons.Default.Sms, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("ثبت پیامک", fontSize = 13.sp)
+                }
+
+                // Paste from clipboard
+                OutlinedButton(
+                    onClick = {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        val clip = clipboard.primaryClip
+                        if (clip != null && clip.itemCount > 0) {
+                            val text = clip.getItemAt(0).text?.toString() ?: ""
+                            if (text.isNotBlank()) {
+                                viewModel.onSmsInputChanged(text)
+                                onNavigateToTab(2)
+                            }
+                        }
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(1.1f).testTag("clipboard_button")
+                ) {
+                    Icon(imageVector = Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("چسباندن پیامک", fontSize = 13.sp)
+                }
+
+                // Excel Export
+                FilledTonalButton(
+                    onClick = { viewModel.exportToExcel(context) },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(0.9f).testTag("quick_export_button")
+                ) {
+                    Icon(imageVector = Icons.Default.TableChart, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("اکسل", fontSize = 13.sp)
+                }
+            }
+        }
+
+        // 3. Bank Cards Carousel Header
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "کارت‌ها و حساب‌های بانکی (${NumberFormatUtils.toPersianDigits(cards.size.toString())})",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                )
+                TextButton(onClick = onAddCardClick) {
+                    Icon(imageVector = Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("کارت جدید")
+                }
+            }
+        }
+
+        // Bank Cards Carousel
+        item {
+            if (cards.isEmpty()) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                ) {
+                    Box(modifier = Modifier.padding(20.dp), contentAlignment = Alignment.Center) {
+                        Text("هنوز کارتی ثبت نشده است. روی 'کارت جدید' بزنید.")
+                    }
+                }
+            } else {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(cards) { card ->
+                        BankCardItem(
+                            card = card,
+                            onClick = {
+                                viewModel.selectedCardFilter.value = card.cardNumber
+                                onNavigateToTab(1) // Tab 1 = Transactions
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        // 4. Recent Transactions Header
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "آخرین تراکنش‌های ثبت شده",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                )
+                TextButton(onClick = { onNavigateToTab(1) }) {
+                    Text("مشاهده همه (${NumberFormatUtils.toPersianDigits(transactions.size.toString())})")
+                    Spacer(modifier = Modifier.width(2.dp))
+                    Icon(Icons.Default.ChevronLeft, contentDescription = null, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+
+        // Recent items
+        if (transactions.isEmpty()) {
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Sms,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(48.dp)
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = "هنوز پیامکی ثبت نشده است",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                        )
+                        Text(
+                            text = "برای شروع، متن پیامک بانکی خود را کپی کرده و در تب ثبت پیامک وارد کنید.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        } else {
+            items(transactions.take(6)) { transaction ->
+                TransactionItemCard(
+                    transaction = transaction,
+                    onClick = { onSelectTransaction(transaction) },
+                    onDelete = { viewModel.deleteTransaction(transaction.id) }
+                )
+            }
+        }
+    }
+}

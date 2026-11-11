@@ -1,0 +1,6 @@
+{
+  "name": "حسابدار پیامکی",
+  "description": "مدیریت هوشمند پیامک‌های بانکی، تفکیک درآمد و هزینه، مدیریت کارت‌های بانکی، رسم نمودارهای مالی و خروجی اکسل",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
