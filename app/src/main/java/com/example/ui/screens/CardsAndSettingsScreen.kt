@@ -18,8 +18,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.BankCard
+import com.example.data.model.BankSmsTemplate
 import com.example.ui.MainViewModel
 import com.example.ui.components.BankCardItem
+import com.example.ui.components.EditCardBalanceDialog
 import com.example.util.NumberFormatUtils
 
 @Composable
@@ -31,11 +33,13 @@ fun CardsAndSettingsScreen(
     val context = LocalContext.current
     val cards by viewModel.allCards.collectAsState()
     val rules by viewModel.allRules.collectAsState()
+    val templates by viewModel.allTemplates.collectAsState()
 
     var showAddKeywordDialog by remember { mutableStateOf(false) }
     var selectedCategoryForRule by remember { mutableStateOf("خرید") }
     var newKeywordText by remember { mutableStateOf("") }
     var showClearConfirmDialog by remember { mutableStateOf(false) }
+    var editingCardForBalance by remember { mutableStateOf<BankCard?>(null) }
 
     LazyColumn(
         modifier = modifier
@@ -99,6 +103,9 @@ fun CardsAndSettingsScreen(
                         onClick = {
                             viewModel.selectedCardFilter.value = card.cardNumber
                         },
+                        onEditBalance = {
+                            editingCardForBalance = card
+                        },
                         onDelete = { viewModel.deleteCard(card) }
                     )
                 }
@@ -157,6 +164,114 @@ fun CardsAndSettingsScreen(
                             )
                         }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    }
+                }
+            }
+        }
+
+        // Bank SMS Learned Templates Management
+        item {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                modifier = Modifier.fillMaxWidth().testTag("bank_templates_section")
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Column {
+                        Text(
+                            text = "قالب‌های ذخیره‌شده بانک‌ها (الگوهای یادگرفته‌شده)",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                        )
+                        Text(
+                            text = "فرمت اختصاصی هر بانک برای شناسایی خودکار پیامک‌های بعدی",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    if (templates.isEmpty()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "هنوز قالبی ذخیره نشده است. با تایید مشخصات اولین پیامک در بخش تحلیل پیامک، الگوی اختصاصی آن بانک در اینجا ذخیره خواهد شد.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(14.dp)
+                            )
+                        }
+                    } else {
+                        templates.forEach { template ->
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = template.templateTitle.ifBlank { template.bankName },
+                                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            if (template.cardIdentifier.isNotBlank()) {
+                                                Surface(
+                                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                                    shape = RoundedCornerShape(6.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "حساب/کارت: ${NumberFormatUtils.toPersianDigits(template.cardIdentifier)}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        Text(
+                                            text = "بانک: ${template.bankName} | دسته پیش‌فرض: ${template.defaultCategory} | واحد: ${if (template.isRial) "ریال" else "تومان"}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+
+                                        if (template.sampleSms.isNotBlank()) {
+                                            Text(
+                                                text = "نمونه پیامک:\n${template.sampleSms.lines().take(3).joinToString("\n")}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.outline,
+                                                maxLines = 3
+                                            )
+                                        }
+                                    }
+
+                                    IconButton(
+                                        onClick = { viewModel.deleteTemplate(template) },
+                                        colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                                    ) {
+                                        Icon(Icons.Default.DeleteOutline, contentDescription = "حذف قالب")
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -325,6 +440,18 @@ fun CardsAndSettingsScreen(
                 TextButton(onClick = { showClearConfirmDialog = false }) {
                     Text("انصراف")
                 }
+            }
+        )
+    }
+
+    // Edit Account Balance Dialog
+    editingCardForBalance?.let { cardToEdit ->
+        EditCardBalanceDialog(
+            card = cardToEdit,
+            onDismiss = { editingCardForBalance = null },
+            onSaveBalance = { newBalance ->
+                viewModel.updateCardBalance(cardToEdit.id, newBalance)
+                editingCardForBalance = null
             }
         )
     }

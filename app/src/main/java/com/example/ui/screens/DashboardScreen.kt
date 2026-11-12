@@ -28,6 +28,7 @@ import com.example.data.model.BankCard
 import com.example.data.model.Transaction
 import com.example.ui.MainViewModel
 import com.example.ui.components.BankCardItem
+import com.example.ui.components.EditCardBalanceDialog
 import com.example.ui.components.TransactionItemCard
 import com.example.ui.theme.*
 import com.example.util.NumberFormatUtils
@@ -43,10 +44,12 @@ fun DashboardScreen(
     val context = LocalContext.current
     val transactions by viewModel.allTransactions.collectAsState()
     val cards by viewModel.allCards.collectAsState()
+    val totalAccountsBalance by viewModel.totalAccountsBalance.collectAsState()
+
+    var editingCardForBalance by remember { mutableStateOf<BankCard?>(null) }
 
     val totalIncome = transactions.filter { it.isDeposit }.sumOf { it.amount }
     val totalExpense = transactions.filter { !it.isDeposit }.sumOf { it.amount }
-    val netBalance = totalIncome - totalExpense
 
     LazyColumn(
         modifier = modifier
@@ -55,14 +58,14 @@ fun DashboardScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // 1. Overall Balance Card
+        // 1. Overall Account Balance & Liquidity Card
         item {
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("summary_card"),
                 shape = RoundedCornerShape(24.dp),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
             ) {
                 Box(
                     modifier = Modifier
@@ -82,37 +85,68 @@ fun DashboardScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "تراز مالی کلی حساب‌ها",
-                                style = MaterialTheme.typography.titleSmall.copy(
-                                    color = Color.White.copy(alpha = 0.8f)
+                            Column {
+                                Text(
+                                    text = "مجموع موجودی در دسترس حساب‌ها",
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        color = Color.White.copy(alpha = 0.9f),
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 )
-                            )
-                            Icon(
-                                imageVector = Icons.Default.AccountBalanceWallet,
-                                contentDescription = null,
-                                tint = Color.White.copy(alpha = 0.8f)
-                            )
+                                Text(
+                                    text = "مانده نقدی کل کارت‌های بانکی ثبت‌شده",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        color = Color.White.copy(alpha = 0.7f)
+                                    )
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color.White.copy(alpha = 0.18f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.AccountBalanceWallet,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "${NumberFormatUtils.toPersianDigits(cards.size.toString())} حساب",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    )
+                                }
+                            }
                         }
 
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(12.dp))
 
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = "${if (netBalance >= 0) "+" else ""}${NumberFormatUtils.formatWithCommas(netBalance)}",
-                                style = MaterialTheme.typography.headlineMedium.copy(
+                                text = NumberFormatUtils.formatWithCommas(totalAccountsBalance),
+                                style = MaterialTheme.typography.headlineLarge.copy(
                                     fontWeight = FontWeight.Bold,
-                                    color = Color.White
+                                    color = Color.White,
+                                    fontSize = 32.sp
                                 )
                             )
                             Text(
                                 text = "تومان",
-                                style = MaterialTheme.typography.titleSmall.copy(
-                                    color = Color.White.copy(alpha = 0.8f)
-                                )
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    color = Color.White.copy(alpha = 0.85f),
+                                    fontWeight = FontWeight.Medium
+                                ),
+                                modifier = Modifier.padding(bottom = 4.dp)
                             )
                         }
 
@@ -290,6 +324,12 @@ fun DashboardScreen(
                             onClick = {
                                 viewModel.selectedCardFilter.value = card.cardNumber
                                 onNavigateToTab(1) // Tab 1 = Transactions
+                            },
+                            onEditBalance = {
+                                editingCardForBalance = card
+                            },
+                            onDelete = {
+                                viewModel.deleteCard(card)
                             }
                         )
                     }
@@ -358,5 +398,17 @@ fun DashboardScreen(
                 )
             }
         }
+    }
+
+    // Edit Account Balance Dialog
+    editingCardForBalance?.let { cardToEdit ->
+        EditCardBalanceDialog(
+            card = cardToEdit,
+            onDismiss = { editingCardForBalance = null },
+            onSaveBalance = { newBalance ->
+                viewModel.updateCardBalance(cardToEdit.id, newBalance)
+                editingCardForBalance = null
+            }
+        )
     }
 }

@@ -5,8 +5,6 @@ import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -16,8 +14,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -40,6 +36,8 @@ fun SmsParserScreen(
     val smsInput by viewModel.smsInput.collectAsState()
     val isBulkMode by viewModel.isBulkMode.collectAsState()
     val parsedResults by viewModel.parsedResults.collectAsState()
+
+    var selectedResultForConfirm by remember { mutableStateOf<ParsedSmsResult?>(null) }
 
     Column(
         modifier = modifier
@@ -88,9 +86,34 @@ fun SmsParserScreen(
                 }
             }
 
+            // Explanatory Banner for Bank Learning
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Psychology,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Text(
+                        text = "سیستم یادگیری خودکار: با تایید و ذخیره مشخصات یک نمونه پیامک از هر بانک، الگوی آن بانک ذخیره شده و پیامک‌های بعدی به صورت اتوماتیک شناسایی و ثبت می‌شوند.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                }
+            }
+
             // Quick Samples Chips
             Text(
-                text = "نمونه پیامک‌های پیش‌فرض بانک‌ها (جهت آزمایش سریع):",
+                text = "نمونه پیامک‌های آماده (برای تست سریع روی هر کدام بزنید):",
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
             )
             Row(
@@ -148,7 +171,7 @@ fun SmsParserScreen(
                 onValueChange = { viewModel.onSmsInputChanged(it) },
                 label = { Text(if (isBulkMode) "متن چندین پیامک بانکی را اینجا وارد کنید..." else "متن پیامک بانکی را اینجا جای‌گذاری (Paste) کنید...") },
                 placeholder = {
-                    Text("مثال:\nبانک ملت\nبرداشت: 450,000 ریال\nاز: 1234\nمانده: 12,350,000 ریال\nخرید از فروشگاه افق کوروش")
+                    Text("مثال:\n300354736321\n50,025,000-\n1405/8/21-14:27\nمانده:76,328,011")
                 },
                 minLines = 4,
                 maxLines = 8,
@@ -168,7 +191,9 @@ fun SmsParserScreen(
                 parsedResults.forEachIndexed { index, result ->
                     ParsedResultCard(
                         result = result,
-                        onSave = { viewModel.saveSingleParsed(result) }
+                        onUpdate = { updated -> viewModel.updateParsedResult(index, updated) },
+                        onSave = { viewModel.saveSingleParsed(result) },
+                        onTrainTemplate = { selectedResultForConfirm = result }
                     )
                 }
             }
@@ -177,41 +202,76 @@ fun SmsParserScreen(
         // Bottom Action Button
         if (parsedResults.isNotEmpty() && parsedResults.any { it.isValid }) {
             Spacer(modifier = Modifier.height(8.dp))
-            Button(
-                onClick = {
-                    if (isBulkMode) {
-                        viewModel.saveAllParsed()
-                    } else {
-                        parsedResults.firstOrNull()?.let { viewModel.saveSingleParsed(it) }
-                    }
-                },
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
-                    .testTag("save_parsed_sms_button")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Default.CheckCircle, contentDescription = null)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = if (isBulkMode) "تایید و ثبت همه پیامک‌ها (${NumberFormatUtils.toPersianDigits(parsedResults.size.toString())} مورد)"
-                    else "تایید و ثبت تراکنش در حسابداری",
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                if (!isBulkMode && parsedResults.isNotEmpty()) {
+                    OutlinedButton(
+                        onClick = { selectedResultForConfirm = parsedResults.first() },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(52.dp)
+                            .testTag("train_template_dialog_button")
+                    ) {
+                        Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("بررسی و آموزش قالب", fontSize = 13.sp)
+                    }
+                }
+
+                Button(
+                    onClick = {
+                        if (isBulkMode) {
+                            viewModel.saveAllParsed()
+                        } else {
+                            parsedResults.firstOrNull()?.let { viewModel.saveSingleParsed(it) }
+                        }
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .weight(1.4f)
+                        .height(52.dp)
+                        .testTag("save_parsed_sms_button")
+                ) {
+                    Icon(Icons.Default.CheckCircle, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (isBulkMode) "تایید و ثبت همه (${NumberFormatUtils.toPersianDigits(parsedResults.size.toString())} مورد)"
+                        else "تایید و ثبت تراکنش",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
         }
+    }
+
+    // Template Confirmation and Training Dialog
+    selectedResultForConfirm?.let { resultToConfirm ->
+        com.example.ui.components.BankTemplateConfirmDialog(
+            initialResult = resultToConfirm,
+            onDismiss = { selectedResultForConfirm = null },
+            onConfirmAndSaveTemplate = { updatedResult, saveAsTemplate ->
+                viewModel.saveTemplateAndTransaction(updatedResult, saveAsTemplate)
+                selectedResultForConfirm = null
+            }
+        )
     }
 }
 
 @Composable
 fun ParsedResultCard(
     result: ParsedSmsResult,
+    onUpdate: (ParsedSmsResult) -> Unit,
     onSave: () -> Unit,
+    onTrainTemplate: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isDeposit = result.type == "DEPOSIT"
     val (badgeColor, badgeBgColor, icon) = getCategoryStyling(result.category, isDeposit)
+    val categories = listOf("هزینه", "خرید", "انتقال", "درآمد", "سایر")
 
     Card(
         shape = RoundedCornerShape(16.dp),
@@ -225,6 +285,33 @@ fun ParsedResultCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            // Matched Template Badge if detected by learned template
+            if (!result.matchedTemplateTitle.isNullOrBlank()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Verified,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "الگوی تطبیق‌یافته: ${result.matchedTemplateTitle}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                }
+            }
+
             // Status and Category row
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -264,23 +351,83 @@ fun ParsedResultCard(
                 }
             }
 
-            // Amount row
+            // Quick Category selector chips
+            Text(
+                text = "انتخاب دسته‌بندی:",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text(
-                    text = "مبلغ شناسایی شده:",
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                Text(
-                    text = "${NumberFormatUtils.formatWithCommas(result.amountTomans)} تومان",
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                        color = if (isDeposit) ColorIncome else ColorExpense
+                categories.forEach { cat ->
+                    FilterChip(
+                        selected = result.category == cat,
+                        onClick = { onUpdate(result.copy(category = cat)) },
+                        label = { Text(cat, fontSize = 11.sp) },
+                        shape = RoundedCornerShape(8.dp)
                     )
-                )
+                }
+            }
+
+            HorizontalDivider()
+
+            // Amount row
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "مبلغ تراکنش:",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+                    )
+                    Text(
+                        text = "${NumberFormatUtils.formatWithCommas(result.amountTomans)} تومان",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            color = if (isDeposit) ColorIncome else ColorExpense,
+                            fontSize = 17.sp
+                        )
+                    )
+                }
+
+                // Show original Rial equivalent & unit switcher
+                if (result.originalAmount > 0 && result.originalAmount != result.amountTomans) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "(مبلغ خام در پیامک: ${NumberFormatUtils.formatWithCommas(result.originalAmount)} ریال)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        TextButton(
+                            onClick = {
+                                // Toggle between Tomans (divided by 10) and raw value
+                                val newAmount = if (result.amountTomans == result.originalAmount / 10L) {
+                                    result.originalAmount
+                                } else {
+                                    result.originalAmount / 10L
+                                }
+                                onUpdate(result.copy(amountTomans = newAmount))
+                            },
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                        ) {
+                            Text(
+                                text = if (result.amountTomans == result.originalAmount / 10L) "تغییر به ${NumberFormatUtils.formatWithCommas(result.originalAmount)} تومان"
+                                else "تغییر به ${NumberFormatUtils.formatWithCommas(result.originalAmount / 10L)} تومان",
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+                }
             }
 
             // Bank and Card
@@ -288,8 +435,14 @@ fun ParsedResultCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(text = "بانک: ${result.bankName}", style = MaterialTheme.typography.bodySmall)
-                Text(text = "کارت/حساب: ${NumberFormatUtils.toPersianDigits(result.cardNumber)}", style = MaterialTheme.typography.bodySmall)
+                Text(
+                    text = "بانک: ${result.bankName}",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
+                )
+                Text(
+                    text = "کارت/حساب: ${NumberFormatUtils.toPersianDigits(result.cardNumber)}",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
+                )
             }
 
             // Description / Merchant
@@ -324,6 +477,37 @@ fun ParsedResultCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error
                 )
+            }
+
+            // Card Action Buttons (Train Template / Fast Save)
+            HorizontalDivider()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (onTrainTemplate != null) {
+                    OutlinedButton(
+                        onClick = onTrainTemplate,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("بررسی و آموزش قالب", fontSize = 12.sp)
+                    }
+                }
+
+                if (result.isValid) {
+                    Button(
+                        onClick = onSave,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("ثبت سریع", fontSize = 12.sp)
+                    }
+                }
             }
         }
     }

@@ -11,6 +11,7 @@ import com.example.data.parser.BankSmsParser
 import com.example.data.parser.BankSmsSample
 import com.example.data.parser.SampleBankMessages
 import com.example.util.JalaliCalendar
+import com.example.util.NumberFormatUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -21,6 +22,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val transactionDao = db.transactionDao()
     private val cardDao = db.bankCardDao()
     private val ruleDao = db.categoryRuleDao()
+    private val templateDao = db.bankSmsTemplateDao()
 
     val allTransactions: StateFlow<List<Transaction>> = transactionDao.getAllTransactions()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -28,7 +30,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val allCards: StateFlow<List<BankCard>> = cardDao.getAllCards()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val totalAccountsBalance: StateFlow<Long> = allCards.map { list ->
+        list.sumOf { it.currentBalance }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
+
     val allRules: StateFlow<List<CategoryRule>> = ruleDao.getAllRules()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val allTemplates: StateFlow<List<BankSmsTemplate>> = templateDao.getAllTemplates()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // Filters
@@ -129,11 +138,68 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun parseCurrentInput() {
         val text = smsInput.value
         val rules = allRules.value
+        val templates = allTemplates.value
         if (isBulkMode.value) {
-            parsedResults.value = BankSmsParser.parseMultiple(text, rules)
+            parsedResults.value = BankSmsParser.parseMultiple(text, rules, templates)
         } else {
-            val result = BankSmsParser.parse(text, rules)
+            val result = BankSmsParser.parse(text, rules, templates)
             parsedResults.value = listOf(result)
+        }
+    }
+
+    fun saveTemplateAndTransaction(result: ParsedSmsResult, saveAsTemplate: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val transaction = Transaction(
+                bankName = result.bankName,
+                cardNumber = result.cardNumber,
+                type = result.type,
+                amount = result.amountTomans,
+                balance = result.balanceTomans,
+                category = result.category,
+                description = result.description,
+                timestamp = result.timestamp,
+                shamsiDate = result.shamsiDate,
+                timeString = result.timeString,
+                rawSms = result.rawSms
+            )
+            transactionDao.insert(transaction)
+
+            // Update or create card with current balance
+            syncCardBalance(result.bankName, result.cardNumber, result.balanceTomans)
+
+            if (saveAsTemplate && result.rawSms.isNotBlank()) {
+                val template = BankSmsTemplate(
+                    bankName = result.bankName,
+                    templateTitle = "الگوی پیامک ${result.bankName} (${result.cardNumber})",
+                    sampleSms = result.rawSms,
+                    cardIdentifier = result.cardNumber,
+                    typePattern = if (result.rawSms.contains("-") || result.rawSms.contains("+")) "SIGN_INDICATOR" else "KEYWORD",
+                    defaultCategory = result.category,
+                    isRial = result.isRialConverted
+                )
+                templateDao.insert(template)
+                _userMessage.emit("تراکنش، مانده حساب و قالب ${result.bankName} ذخیره شدند")
+            } else {
+                _userMessage.emit("تراکنش و مانده حساب با موفقیت ثبت شد")
+            }
+
+            smsInput.value = ""
+            parsedResults.value = emptyList()
+        }
+    }
+
+    fun deleteTemplate(template: BankSmsTemplate) {
+        viewModelScope.launch(Dispatchers.IO) {
+            templateDao.delete(template)
+            _userMessage.emit("قالب پیامک حذف شد")
+        }
+    }
+
+    fun updateParsedResult(index: Int, updated: ParsedSmsResult) {
+        val current = parsedResults.value.toMutableList()
+        if (index in current.indices) {
+            current[index] = updated
+            parsedResults.value = current
         }
     }
 
@@ -160,12 +226,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             transactionDao.insert(transaction)
 
-            // Update card balance if card exists
-            if (result.balanceTomans != null) {
-                cardDao.updateBalanceByCardNumber(result.cardNumber, result.balanceTomans)
-            }
+            // Update or create card with current balance
+            syncCardBalance(result.bankName, result.cardNumber, result.balanceTomans)
 
-            _userMessage.emit("تراکنش با موفقیت ثبت شد")
+            _userMessage.emit("تراکنش و مانده حساب با موفقیت ثبت شد")
             smsInput.value = ""
             parsedResults.value = emptyList()
         }
@@ -196,16 +260,58 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             transactionDao.insertAll(transactions)
 
-            // Update card balances
+            // Update card balances and cards
             validItems.forEach { res ->
-                if (res.balanceTomans != null) {
-                    cardDao.updateBalanceByCardNumber(res.cardNumber, res.balanceTomans)
-                }
+                syncCardBalance(res.bankName, res.cardNumber, res.balanceTomans)
             }
 
-            _userMessage.emit("${transactions.size} تراکنش با موفقیت ثبت شدند")
+            _userMessage.emit("${transactions.size} تراکنش و مانده‌های حساب ثبت شدند")
             smsInput.value = ""
             parsedResults.value = emptyList()
+        }
+    }
+
+    fun updateCardBalance(cardId: Long, newBalance: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val cards = cardDao.getAllCardsSync()
+            val card = cards.find { it.id == cardId }
+            if (card != null) {
+                cardDao.update(card.copy(currentBalance = newBalance))
+                _userMessage.emit("مانده حساب ${card.bankName} به ${NumberFormatUtils.formatWithCommas(newBalance)} تومان بروزرسانی شد")
+            }
+        }
+    }
+
+    private suspend fun syncCardBalance(bankName: String, cardNumber: String, balanceTomans: Long?) {
+        val cleanCard = cardNumber.trim()
+        if (cleanCard.isBlank() || cleanCard == "----") return
+
+        val existing = cardDao.getCardByNumber(cleanCard)
+        if (existing != null) {
+            if (balanceTomans != null) {
+                cardDao.update(existing.copy(currentBalance = balanceTomans))
+            }
+        } else {
+            val colorHex = when {
+                bankName.contains("ملت") -> "#991B1B"
+                bankName.contains("ملی") -> "#0F766E"
+                bankName.contains("بلو") -> "#2563EB"
+                bankName.contains("سامان") -> "#1E3A8A"
+                bankName.contains("پاسارگاد") -> "#D97706"
+                bankName.contains("تجارت") -> "#047857"
+                bankName.contains("صادرات") -> "#4338CA"
+                bankName.contains("سپه") -> "#B45309"
+                else -> "#334155"
+            }
+            cardDao.insert(
+                BankCard(
+                    bankName = bankName,
+                    cardNumber = cleanCard,
+                    cardTitle = "حساب $bankName",
+                    colorHex = colorHex,
+                    currentBalance = balanceTomans ?: 0L
+                )
+            )
         }
     }
 
@@ -376,5 +482,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         )
         transactionDao.insertAll(samples)
+
+        if (cardDao.getAllCardsSync().isEmpty()) {
+            cardDao.insertAll(
+                listOf(
+                    BankCard(bankName = "بانک ملت", cardNumber = "1234", cardTitle = "کارت اصلی خرید", colorHex = "#991B1B", currentBalance = 4850000L),
+                    BankCard(bankName = "بانک ملی", cardNumber = "5678", cardTitle = "حساب حقوق", colorHex = "#0F766E", currentBalance = 18200000L),
+                    BankCard(bankName = "بلوبانک", cardNumber = "9012", cardTitle = "کارت پرداخت روزمره", colorHex = "#2563EB", currentBalance = 1350000L),
+                    BankCard(bankName = "بانک سامان", cardNumber = "3344", cardTitle = "حساب پس‌انداز", colorHex = "#1E3A8A", currentBalance = 2400000L),
+                    BankCard(bankName = "بانک پاسارگاد", cardNumber = "7788", cardTitle = "سپرده سرمایه‌گذاری", colorHex = "#D97706", currentBalance = 6800000L)
+                )
+            )
+        }
     }
 }

@@ -10,6 +10,16 @@ object SampleBankMessages {
 
     val samples = listOf(
         BankSmsSample(
+            title = "پیامک حساب ملت (۳۰۰۳...)",
+            bankName = "بانک ملت",
+            smsText = """
+                300354736321
+                50,025,000-
+                1405/8/21-14:27
+                مانده:76,328,011
+            """.trimIndent()
+        ),
+        BankSmsSample(
             title = "خرید فروشگاهی (ملت)",
             bankName = "بانک ملت",
             smsText = """

@@ -13,5 +13,8 @@ data class ParsedSmsResult(
     val timestamp: Long,
     val rawSms: String,
     val isValid: Boolean = true,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val originalAmount: Long = 0L,
+    val isRialConverted: Boolean = false,
+    val matchedTemplateTitle: String? = null
 )

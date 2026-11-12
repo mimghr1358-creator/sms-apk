@@ -6,6 +6,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.data.model.BankCard
+import com.example.data.model.BankSmsTemplate
 import com.example.data.model.CategoryRule
 import com.example.data.model.Transaction
 import kotlinx.coroutines.CoroutineScope
@@ -16,9 +17,10 @@ import kotlinx.coroutines.launch
     entities = [
         Transaction::class,
         BankCard::class,
-        CategoryRule::class
+        CategoryRule::class,
+        BankSmsTemplate::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -26,6 +28,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun transactionDao(): TransactionDao
     abstract fun bankCardDao(): BankCardDao
     abstract fun categoryRuleDao(): CategoryRuleDao
+    abstract fun bankSmsTemplateDao(): BankSmsTemplateDao
 
     companion object {
         @Volatile
@@ -88,10 +91,10 @@ abstract class AppDatabase : RoomDatabase() {
         val defaultCards = listOf(
             BankCard(
                 bankName = "بانک ملت",
-                cardNumber = "1234",
+                cardNumber = "6321",
                 cardTitle = "کارت روزمره (ملت)",
                 colorHex = "#B91C1C", // Red
-                currentBalance = 4850000L
+                currentBalance = 7632801L
             ),
             BankCard(
                 bankName = "بانک ملی",
@@ -109,5 +112,22 @@ abstract class AppDatabase : RoomDatabase() {
             )
         )
         bankCardDao().insertAll(defaultCards)
+
+        val defaultTemplates = listOf(
+            BankSmsTemplate(
+                bankName = "بانک ملت",
+                templateTitle = "الگوی استاندارد پیامک بانک ملت",
+                sampleSms = "300354736321\n50,025,000-\n1405/8/21-14:27\nمانده:76,328,011",
+                cardIdentifier = "6321",
+                typePattern = "SIGN_INDICATOR",
+                defaultCategory = "هزینه",
+                isRial = true,
+                accountLineIndex = 0,
+                amountLineIndex = 1,
+                dateLineIndex = 2,
+                balanceLineIndex = 3
+            )
+        )
+        bankSmsTemplateDao().insertAll(defaultTemplates)
     }
 }

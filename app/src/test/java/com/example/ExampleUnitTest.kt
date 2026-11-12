@@ -127,4 +127,26 @@ class ExampleUnitTest {
         assertTrue(csv.contains("خرید"))
         assertTrue(csv.contains("45000"))
     }
+
+    @Test
+    fun testUserMellatSms() {
+        val sms = """
+            300354736321
+            50,025,000-
+            1405/8/21-14:27
+            مانده:76,328,011
+        """.trimIndent()
+
+        val parsed = BankSmsParser.parse(sms)
+        assertTrue(parsed.isValid)
+        assertEquals("بانک ملت", parsed.bankName)
+        assertEquals("6321", parsed.cardNumber)
+        assertEquals("WITHDRAWAL", parsed.type)
+        assertEquals(50025000L, parsed.originalAmount)
+        assertEquals(5002500L, parsed.amountTomans)
+        assertEquals(7632801L, parsed.balanceTomans)
+        assertEquals("1405/08/21", parsed.shamsiDate)
+        assertEquals("14:27", parsed.timeString)
+        assertEquals("هزینه", parsed.category)
+    }
 }

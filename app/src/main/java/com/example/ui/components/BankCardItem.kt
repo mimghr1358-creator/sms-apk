@@ -6,8 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CreditCard
-import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -26,6 +25,7 @@ import com.example.util.NumberFormatUtils
 fun BankCardItem(
     card: BankCard,
     onClick: () -> Unit = {},
+    onEditBalance: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -88,7 +88,7 @@ fun BankCardItem(
                     }
 
                     Box {
-                        if (onDelete != null) {
+                        if (onDelete != null || onEditBalance != null) {
                             IconButton(
                                 onClick = { showMenu = true },
                                 modifier = Modifier.size(28.dp)
@@ -103,13 +103,30 @@ fun BankCardItem(
                                 expanded = showMenu,
                                 onDismissRequest = { showMenu = false }
                             ) {
-                                DropdownMenuItem(
-                                    text = { Text("حذف کارت") },
-                                    onClick = {
-                                        showMenu = false
-                                        onDelete()
-                                    }
-                                )
+                                if (onEditBalance != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("ویرایش مانده حساب") },
+                                        leadingIcon = {
+                                            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        },
+                                        onClick = {
+                                            showMenu = false
+                                            onEditBalance()
+                                        }
+                                    )
+                                }
+                                if (onDelete != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("حذف کارت") },
+                                        leadingIcon = {
+                                            Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        },
+                                        onClick = {
+                                            showMenu = false
+                                            onDelete()
+                                        }
+                                    )
+                                }
                             }
                         } else {
                             Icon(
@@ -138,14 +155,34 @@ fun BankCardItem(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.Bottom
                 ) {
-                    Column {
-                        Text(
-                            text = "موجودی کارت",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                color = Color.White.copy(alpha = 0.7f),
-                                fontSize = 10.sp
+                    Column(
+                        modifier = if (onEditBalance != null) {
+                            Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { onEditBalance() }
+                                .padding(vertical = 2.dp)
+                        } else Modifier
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "مانده موجودی",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = Color.White.copy(alpha = 0.7f),
+                                    fontSize = 10.sp
+                                )
                             )
-                        )
+                            if (onEditBalance != null) {
+                                Icon(
+                                    imageVector = Icons.Default.Edit,
+                                    contentDescription = "ویرایش مانده",
+                                    tint = Color.White.copy(alpha = 0.7f),
+                                    modifier = Modifier.size(12.dp)
+                                )
+                            }
+                        }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
