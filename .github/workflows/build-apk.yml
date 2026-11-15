@@ -45,10 +45,15 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Create temporary debug keystore
+      - name: Restore or create debug keystore
         run: |
+          if [ ! -f ./debug.keystore ] && [ -f ./debug.keystore.base64 ]; then
+            echo "Restoring persistent debug.keystore from debug.keystore.base64..."
+            base64 -d ./debug.keystore.base64 > ./debug.keystore
+          fi
+
           if [ ! -f ./debug.keystore ]; then
-            echo "Generating temporary debug keystore..."
+            echo "Generating fallback debug keystore..."
             "$JAVA_HOME/bin/keytool" -genkeypair \
               -alias androiddebugkey \
               -keypass android \
@@ -59,14 +64,15 @@ jobs:
               -keysize 2048 \
               -validity 10000
           else
-            echo "debug.keystore already exists."
+            echo "Verifying debug.keystore..."
+            "$JAVA_HOME/bin/keytool" -list -keystore ./debug.keystore -storepass android >/dev/null
           fi
 
           if [ ! -f ./debug.keystore ]; then
             echo "Error: Failed to create or find debug.keystore."
             exit 1
           fi
-          echo "Temporary debug keystore is ready."
+          echo "Debug keystore is ready."
 
       - name: Build debug APK
         run: gradle :app:assembleDebug --stacktrace --no-daemon
