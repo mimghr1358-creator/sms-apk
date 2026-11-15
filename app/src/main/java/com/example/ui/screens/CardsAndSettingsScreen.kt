@@ -79,7 +79,7 @@ fun CardsAndSettingsScreen(
             }
         }
 
-        // Bank Cards List
+        // Bank Cards List (Grouped by Bank Name)
         if (cards.isEmpty()) {
             item {
                 Card(
@@ -93,21 +93,51 @@ fun CardsAndSettingsScreen(
                 }
             }
         } else {
-            items(cards) { card ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    BankCardItem(
-                        card = card,
-                        onClick = {
-                            viewModel.selectedCardFilter.value = card.cardNumber
-                        },
-                        onEditBalance = {
-                            editingCardForBalance = card
-                        },
-                        onDelete = { viewModel.deleteCard(card) }
-                    )
+            val cardsByBank = cards.groupBy { it.bankName }
+            cardsByBank.forEach { (bankName, bankCards) ->
+                val bankTotal = bankCards.sumOf { it.currentBalance }
+                item(key = "bank_header_$bankName") {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "$bankName (${NumberFormatUtils.toPersianDigits(bankCards.size.toString())} حساب)",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "مجموع: ${NumberFormatUtils.formatWithCommas(bankTotal)} تومان",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                            )
+                        }
+                    }
+                }
+                items(bankCards, key = { it.id }) { card ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        BankCardItem(
+                            card = card,
+                            onClick = {
+                                viewModel.selectedBankFilter.value = null
+                                viewModel.selectedCardFilter.value = card.cardNumber
+                            },
+                            onEditBalance = {
+                                editingCardForBalance = card
+                            },
+                            onDelete = { viewModel.deleteCard(card) }
+                        )
+                    }
                 }
             }
         }
@@ -169,7 +199,7 @@ fun CardsAndSettingsScreen(
             }
         }
 
-        // Bank SMS Learned Templates Management
+        // Bank SMS Learned Templates Management (Grouped by Bank Name)
         item {
             Card(
                 shape = RoundedCornerShape(16.dp),
@@ -183,11 +213,11 @@ fun CardsAndSettingsScreen(
                 ) {
                     Column {
                         Text(
-                            text = "قالب‌های ذخیره‌شده بانک‌ها (الگوهای یادگرفته‌شده)",
+                            text = "قالب‌های ذخیره‌شده به تفکیک نام بانک",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                         )
                         Text(
-                            text = "فرمت اختصاصی هر بانک برای شناسایی خودکار پیامک‌های بعدی",
+                            text = "فرمت اختصاصی هر بانک و تنظیم واحد ریال/تومان برای شناسایی خودکار پیامک‌های بعدی",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -207,51 +237,72 @@ fun CardsAndSettingsScreen(
                             )
                         }
                     } else {
-                        templates.forEach { template ->
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(12.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                        val templatesByBank = templates.groupBy { it.bankName }
+                        templatesByBank.forEach { (bankName, bankTemplates) ->
+                            Text(
+                                text = bankName,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                            bankTemplates.forEach { template ->
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Text(
-                                                text = template.templateTitle.ifBlank { template.bankName },
-                                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-                                                color = MaterialTheme.colorScheme.primary
-                                            )
-                                            if (template.cardIdentifier.isNotBlank()) {
-                                                Surface(
-                                                    color = MaterialTheme.colorScheme.primaryContainer,
-                                                    shape = RoundedCornerShape(6.dp)
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                                 ) {
                                                     Text(
-                                                        text = "حساب/کارت: ${NumberFormatUtils.toPersianDigits(template.cardIdentifier)}",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                        text = template.templateTitle.ifBlank { template.bankName },
+                                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                                                        color = MaterialTheme.colorScheme.primary
                                                     )
+                                                    if (template.cardIdentifier.isNotBlank()) {
+                                                        Surface(
+                                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                                            shape = RoundedCornerShape(6.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = "حساب: ${NumberFormatUtils.toPersianDigits(template.cardIdentifier)}",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                            )
+                                                        }
+                                                    }
                                                 }
+
+                                                Text(
+                                                    text = "دسته پیش‌فرض: ${template.defaultCategory} | واحد پیامک: ${if (template.isRial) "ریال" else "تومان"}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+
+                                            IconButton(
+                                                onClick = { viewModel.deleteTemplate(template) },
+                                                colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                                            ) {
+                                                Icon(Icons.Default.DeleteOutline, contentDescription = "حذف قالب")
                                             }
                                         }
-
-                                        Text(
-                                            text = "بانک: ${template.bankName} | دسته پیش‌فرض: ${template.defaultCategory} | واحد: ${if (template.isRial) "ریال" else "تومان"}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
 
                                         if (template.sampleSms.isNotBlank()) {
                                             Text(
@@ -261,13 +312,24 @@ fun CardsAndSettingsScreen(
                                                 maxLines = 3
                                             )
                                         }
-                                    }
 
-                                    IconButton(
-                                        onClick = { viewModel.deleteTemplate(template) },
-                                        colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                                    ) {
-                                        Icon(Icons.Default.DeleteOutline, contentDescription = "حذف قالب")
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.End
+                                        ) {
+                                            OutlinedButton(
+                                                onClick = { viewModel.toggleTemplateUnit(template) },
+                                                shape = RoundedCornerShape(8.dp),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                            ) {
+                                                Icon(Icons.Default.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text(
+                                                    text = if (template.isRial) "تغییر واحد به تومان" else "تغییر واحد به ریال",
+                                                    fontSize = 11.sp
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }

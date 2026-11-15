@@ -5,32 +5,33 @@ import com.example.data.model.CategoryRule
 import com.example.data.model.ParsedSmsResult
 import com.example.util.JalaliCalendar
 import com.example.util.NumberFormatUtils
+import java.util.Locale
 
 object BankSmsParser {
 
     private val knownBanks = listOf(
-        "بانک ملت" to listOf("ملت", "mellat"),
-        "بانک ملی" to listOf("ملی", "melli", "bmi"),
-        "بلوبانک" to listOf("بلو", "بلوبانک", "blubank", "blu"),
-        "بانک سامان" to listOf("سامان", "saman"),
-        "بانک پاسارگاد" to listOf("پاسارگاد", "pasargad", "bpi"),
-        "بانک رسالت" to listOf("رسالت", "resalat"),
-        "بانک تجارت" to listOf("تجارت", "tejarat"),
-        "بانک صادرات" to listOf("صادرات", "saderat", "bsi"),
-        "بانک سپه" to listOf("سپه", "sepah"),
-        "بانک کشاورزی" to listOf("کشاورزی", "keshavarzi", "bki"),
-        "بانک آینده" to listOf("آینده", "ayandeh"),
-        "بانک شهر" to listOf("شهر", "shahr"),
-        "بانک رفاه" to listOf("رفاه", "refah"),
-        "بانک پارسیان" to listOf("پارسیان", "parsian"),
-        "بانک مسکن" to listOf("مسکن", "maskan"),
-        "بانک دی" to listOf("دی", "day"),
-        "بانک اقتصاد نوین" to listOf("اقتصاد نوین", "enbank"),
-        "بانک مهر ایران" to listOf("مهر ایران", "qmb")
+        "بانک مهر" to listOf("بانک مهر", "مهر ایران", "قرض الحسنه مهر", "قرض‌الحسنه مهر", "qmb"),
+        "بانک ملت" to listOf("بانک ملت", "ملت", "mellat"),
+        "بانک رفاه" to listOf("بانک رفاه", "رفاه", "refah"),
+        "بانک ملی" to listOf("بانک ملی", "ملی ایران", "melli", "bmi"),
+        "بلوبانک" to listOf("بلوبانک", "بلو بانک", "blubank", "blu"),
+        "بانک سامان" to listOf("بانک سامان", "سامان", "saman"),
+        "بانک پاسارگاد" to listOf("بانک پاسارگاد", "پاسارگاد", "pasargad", "bpi"),
+        "بانک رسالت" to listOf("بانک رسالت", "رسالت", "resalat"),
+        "بانک تجارت" to listOf("بانک تجارت", "تجارت", "tejarat"),
+        "بانک صادرات" to listOf("بانک صادرات", "صادرات", "saderat", "bsi"),
+        "بانک سپه" to listOf("بانک سپه", "سپه", "sepah"),
+        "بانک کشاورزی" to listOf("بانک کشاورزی", "کشاورزی", "keshavarzi", "bki"),
+        "بانک آینده" to listOf("بانک آینده", "ayandeh"),
+        "بانک شهر" to listOf("بانک شهر", "shahrbank"),
+        "بانک پارسیان" to listOf("بانک پارسیان", "پارسیان", "parsian"),
+        "بانک مسکن" to listOf("بانک مسکن", "مسکن", "maskan"),
+        "بانک دی" to listOf("بانک دی", "daybank"),
+        "بانک اقتصاد نوین" to listOf("اقتصاد نوین", "enbank")
     )
 
     /**
-     * Parses a single SMS text into structured ParsedSmsResult with template support.
+     * Parses a single SMS text into structured ParsedSmsResult with per-bank template matching.
      */
     fun parse(
         smsText: String,
@@ -54,45 +55,50 @@ object BankSmsParser {
             )
         }
 
-        val normalized = NumberFormatUtils.toEnglishDigits(smsText.trim())
+        val cleanedText = stripBidiControls(smsText)
+        val normalized = NumberFormatUtils.toEnglishDigits(cleanedText.trim())
 
-        // 1. Check if matches any saved bank template
-        val matchedTemplate = templates.find { tmpl ->
-            val idMatch = tmpl.cardIdentifier.isNotBlank() && normalized.contains(tmpl.cardIdentifier)
-            val bankMatch = tmpl.bankName.isNotBlank() && (
-                normalized.contains(tmpl.bankName) ||
-                normalized.contains(tmpl.bankName.removePrefix("بانک").trim())
-            )
-            val patternMatch = tmpl.sampleSms.lines().filter { it.isNotBlank() }.size == normalized.lines().filter { it.isNotBlank() }.size &&
-                    tmpl.sampleSms.contains("مانده:") && normalized.contains("مانده:")
-
-            idMatch || (bankMatch && patternMatch)
-        }
-
-        // 2. Detect Card or Account Number
+        // 1. Detect structural fields first so template matching can match by bank structure too
         val detectedCard = detectCardNumber(normalized)
-        val cardNumber = if (matchedTemplate != null && matchedTemplate.cardIdentifier.isNotBlank()) {
+        val detectedBank = detectBankName(cleanedText, normalized, detectedCard)
+
+        // 2. Find best matching saved bank template (prefers exact account/bank match, then structural match)
+        val matchedTemplate = findBestMatchingTemplate(normalized, detectedBank, detectedCard, templates)
+
+        // Preserve extracted card/account number from SMS; only fall back to template if missing
+        val cardNumber = if (detectedCard != "کارت اصلی" && detectedCard.isNotBlank()) {
+            detectedCard
+        } else if (matchedTemplate != null && matchedTemplate.cardIdentifier.isNotBlank()) {
             matchedTemplate.cardIdentifier
         } else {
-            detectedCard
+            "کارت اصلی"
         }
 
-        // 3. Detect Bank Name
-        val detectedBank = detectBankName(smsText, normalized, cardNumber)
-        val bankName = matchedTemplate?.bankName ?: detectedBank
+        val bankName = when {
+            detectedBank != "نامشخص" -> detectedBank
+            matchedTemplate != null && matchedTemplate.bankName.isNotBlank() -> matchedTemplate.bankName
+            else -> "نامشخص"
+        }
 
-        // 4. Detect Transaction Type (Deposit vs Withdrawal)
-        val isDeposit = detectIsDeposit(normalized)
+        // 3. Detect Transaction Type (+ is strictly Deposit, - is strictly Withdrawal)
+        val isDeposit = detectIsDeposit(normalized, matchedTemplate)
         val type = if (isDeposit) "DEPOSIT" else "WITHDRAWAL"
 
-        // 5. Detect Amount and Rial/Toman
-        val isExplicitToman = normalized.contains("تومان") || normalized.contains("toman", ignoreCase = true)
+        // 4. Detect Amount and Rial/Toman unit (per-bank template controls default unit if saved)
+        val isExplicitToman = normalized.contains("تومان") || normalized.contains("تومن") ||
+            normalized.contains("toman", ignoreCase = true)
+        val isExplicitRial = normalized.contains("ریال") || normalized.contains("rial", ignoreCase = true)
         val amountRaw = detectAmount(normalized)
         val originalAmount = amountRaw ?: 0L
-        val isRial = matchedTemplate?.isRial ?: (!isExplicitToman && originalAmount >= 1000L)
+        val isRial = when {
+            isExplicitToman -> false
+            isExplicitRial -> true
+            matchedTemplate != null -> matchedTemplate.isRial
+            else -> originalAmount >= 1000L
+        }
         val amountTomans = if (isRial) (originalAmount / 10L).coerceAtLeast(0L) else originalAmount
 
-        // 6. Detect Balance
+        // 5. Detect Balance
         val balanceRaw = detectBalance(normalized)
         val balanceTomans = if (balanceRaw != null) {
             if (isRial) (balanceRaw / 10L).coerceAtLeast(0L) else balanceRaw
@@ -100,10 +106,10 @@ object BankSmsParser {
             null
         }
 
-        // 7. Detect Date and Time
+        // 6. Detect Date and Time (supports YYYY/M/D, YY/MM/DD, and MM/DD)
         val (shamsiDate, timeString, timestamp) = detectDateTime(normalized)
 
-        // 8. Detect Category
+        // 7. Detect Category
         val detectedCategory = detectCategory(normalized, isDeposit, customRules)
         val category = if (detectedCategory != "سایر" || matchedTemplate == null) {
             detectedCategory
@@ -111,8 +117,8 @@ object BankSmsParser {
             matchedTemplate.defaultCategory
         }
 
-        // 9. Detect Description
-        val description = detectDescription(smsText, category, bankName, cardNumber)
+        // 8. Detect Description
+        val description = detectDescription(smsText, category, bankName, cardNumber, isDeposit)
 
         val isValid = originalAmount > 0
 
@@ -137,18 +143,107 @@ object BankSmsParser {
     }
 
     /**
-     * Parses multiple SMS messages separated by blank lines or standard delimiters.
+     * Parses multiple SMS messages separated by blank lines or bank delimiters.
      */
     fun parseMultiple(
         bulkText: String,
         customRules: List<CategoryRule> = emptyList(),
         templates: List<BankSmsTemplate> = emptyList()
     ): List<ParsedSmsResult> {
-        val rawSections = bulkText.split(Regex("(?:\r?\n){2,}|(?=بانک|واریز|برداشت|خرید|بلوبانک)"))
+        val cleaned = stripBidiControls(bulkText)
+        val rawSections = cleaned.split(Regex("(?:\r?\n){2,}|(?=بانک|حساب\\d|3003\\d{6})"))
             .map { it.trim() }
             .filter { it.isNotBlank() && it.length > 10 }
 
         return rawSections.map { parse(it, customRules, templates) }
+    }
+
+    private fun stripBidiControls(input: String): String {
+        return input.replace(Regex("[\u200E\u200F\u202A-\u202E\u2066-\u2069\uFEFF]"), "")
+    }
+
+    private fun findBestMatchingTemplate(
+        normalized: String,
+        detectedBank: String,
+        detectedCard: String,
+        templates: List<BankSmsTemplate>
+    ): BankSmsTemplate? {
+        if (templates.isEmpty()) return null
+
+        val smsSignature = extractFormatSignature(normalized)
+        var bestTemplate: BankSmsTemplate? = null
+        var bestScore = 0
+
+        for (tmpl in templates) {
+            var score = 0
+            val cleanId = stripBidiControls(NumberFormatUtils.toEnglishDigits(tmpl.cardIdentifier)).trim()
+            if (cleanId.isNotBlank() && (normalized.contains(cleanId) || detectedCard == cleanId)) {
+                score += 100
+            }
+            if (detectedBank != "نامشخص" && tmpl.bankName == detectedBank) {
+                score += 80
+            } else if (tmpl.bankName.isNotBlank() && normalized.contains(NumberFormatUtils.toEnglishDigits(tmpl.bankName))) {
+                score += 75
+            }
+
+            if (tmpl.sampleSms.isNotBlank()) {
+                val tmplSignature = extractFormatSignature(
+                    stripBidiControls(NumberFormatUtils.toEnglishDigits(tmpl.sampleSms))
+                )
+                score += signatureSimilarityScore(smsSignature, tmplSignature)
+            }
+
+            if (score > bestScore && score >= 55) {
+                bestScore = score
+                bestTemplate = tmpl
+            }
+        }
+        return bestTemplate
+    }
+
+    private data class FormatSignature(
+        val startsWithAccountPrefix: Boolean,
+        val startsWith3003: Boolean,
+        val startsWithStandaloneDigits: Boolean,
+        val hasBalanceWithColon: Boolean,
+        val hasBalanceWithoutColon: Boolean,
+        val hasTrailingSign: Boolean,
+        val hasFullYearDate: Boolean,
+        val hasTwoDigitYearDate: Boolean,
+        val hasMonthDayOnlyDate: Boolean,
+        val lineCount: Int
+    )
+
+    private fun extractFormatSignature(normalized: String): FormatSignature {
+        val lines = normalized.lines().map { it.trim() }.filter { it.isNotBlank() }
+        val firstLine = lines.firstOrNull() ?: ""
+        return FormatSignature(
+            startsWithAccountPrefix = firstLine.startsWith("حساب"),
+            startsWith3003 = firstLine.matches(Regex("^3003\\d{6,12}$")),
+            startsWithStandaloneDigits = firstLine.matches(Regex("^\\d{7,16}$")),
+            hasBalanceWithColon = normalized.contains(Regex("(?:مانده|موجودی)\\s*:")),
+            hasBalanceWithoutColon = normalized.contains(Regex("(?:مانده|موجودی)\\d")),
+            hasTrailingSign = normalized.contains(Regex("\\d[+\\-](?!\\d)")),
+            hasFullYearDate = normalized.contains(Regex("1[34]\\d{2}[/-]\\d{1,2}[/-]\\d{1,2}")),
+            hasTwoDigitYearDate = normalized.contains(Regex("(?<![/\\d])\\d{2}/\\d{1,2}/\\d{1,2}")),
+            hasMonthDayOnlyDate = normalized.contains(Regex("(?m)(?:^|\\s)\\d{1,2}/\\d{1,2}(?:\\s*[- ]\\s*\\d{1,2}:\\d{2})")),
+            lineCount = lines.size
+        )
+    }
+
+    private fun signatureSimilarityScore(a: FormatSignature, b: FormatSignature): Int {
+        var score = 0
+        if (a.startsWith3003 && b.startsWith3003) score += 60
+        else if (a.startsWithStandaloneDigits && b.startsWithStandaloneDigits) score += 30
+        if (a.startsWithAccountPrefix && b.startsWithAccountPrefix) score += 25
+        if (a.hasBalanceWithColon && b.hasBalanceWithColon) score += 20
+        if (a.hasBalanceWithoutColon && b.hasBalanceWithoutColon) score += 20
+        if (a.hasTrailingSign && b.hasTrailingSign) score += 15
+        if (a.hasFullYearDate && b.hasFullYearDate) score += 20
+        if (a.hasTwoDigitYearDate && b.hasTwoDigitYearDate) score += 35
+        if (a.hasMonthDayOnlyDate && b.hasMonthDayOnlyDate) score += 35
+        if (a.lineCount == b.lineCount && a.lineCount > 1) score += 10
+        return score
     }
 
     private fun detectBankName(originalText: String, normalized: String, detectedCard: String): String {
@@ -160,75 +255,99 @@ object BankSmsParser {
             }
         }
 
-        // Bank Mellat signature format:
-        // Line 1: 10-14 digit account number (e.g. 300354736321)
-        // Line 2: Amount with minus or plus (e.g. 50,025,000-)
-        // Line 3: Date and time (e.g. 1405/8/21-14:27)
-        // Line 4: مانده:
         val lines = normalized.lines().map { it.trim() }.filter { it.isNotBlank() }
-        if (lines.isNotEmpty()) {
-            val firstLine = lines.first()
-            if (firstLine.matches(Regex("^3003\\d{6,10}$")) ||
-                firstLine.matches(Regex("^\\d{10,14}$")) && normalized.contains("مانده:")
-            ) {
-                return "بانک ملت"
-            }
+        val firstLine = lines.firstOrNull() ?: ""
+
+        // Bank Mehr Iran (بانک مهر) format:
+        // 300361963447 / 1,150,000- / 1405/8/24-17:38 / مانده:5,690,168
+        if (firstLine.matches(Regex("^3003\\d{6,12}$")) ||
+            (firstLine.matches(Regex("^\\d{10,14}$")) && normalized.contains("مانده:") &&
+                normalized.contains(Regex("1[34]\\d{2}/\\d{1,2}/\\d{1,2}")))
+        ) {
+            return "بانک مهر"
         }
 
+        // Bank Mellat (بانک ملت) account format:
+        // حساب1256573706 / واریز14,625 / مانده4,071,016 / 05/08/20-08:43
+        val hasGluedAccount = firstLine.matches(Regex("^حساب\\d{6,14}$"))
+        val hasTwoDigitDate = normalized.contains(Regex("(?<![/\\d])\\d{2}/\\d{1,2}/\\d{1,2}"))
+        val hasMonthDayOnly = !hasTwoDigitDate &&
+            !normalized.contains(Regex("1[34]\\d{2}/\\d{1,2}/\\d{1,2}")) &&
+            normalized.contains(Regex("(?m)(?:^|\\s)\\d{1,2}/\\d{1,2}-\\d{1,2}:\\d{2}"))
+
+        if (hasGluedAccount && hasTwoDigitDate) {
+            return "بانک ملت"
+        }
+
+        // Bank Refah (بانک رفاه) account format:
+        // حساب70832304 / پایا3,268,000+ / مانده6,478,153 / 08/24-13:14
+        if (hasGluedAccount && (hasMonthDayOnly || normalized.contains(Regex("(?:پایا|ساتنا|انتقال|برداشت|واریز)[\\d,]+[+\\-]")))) {
+            return "بانک رفاه"
+        }
+
+        // Card BIN prefixes
+        if (detectedCard.startsWith("603770")) return "بانک کشاورزی"
         if (detectedCard.startsWith("6037")) return "بانک ملی"
         if (detectedCard.startsWith("6104")) return "بانک ملت"
+        if (detectedCard.startsWith("6063")) return "بانک مهر"
+        if (detectedCard.startsWith("5894")) return "بانک رفاه"
         if (detectedCard.startsWith("6219")) return "بانک سامان"
         if (detectedCard.startsWith("5022")) return "بانک پاسارگاد"
         if (detectedCard.startsWith("5859")) return "بانک تجارت"
         if (detectedCard.startsWith("5892")) return "بانک سپه"
-        if (detectedCard.startsWith("6273")) return "بانک انصار"
-        if (detectedCard.startsWith("603770")) return "بانک کشاورزی"
+        if (detectedCard.startsWith("6273")) return "بانک سپه"
 
-        return "بانک ملت" // Default for common unbranded SMS formats like account + amount-
+        return "نامشخص"
     }
 
     private fun detectCardNumber(text: String): String {
-        // 1. Check masked card patterns first (e.g. 6037***5678 or ***5678)
+        // 1. Masked card patterns first (e.g. 6037***5678 or ***5678)
         val maskedMatch = Regex("(?:\\b\\d{4,6})?[*xX]{2,}\\s*(\\d{4})").find(text)
         if (maskedMatch != null) {
             return maskedMatch.groupValues[1]
         }
 
-        // 2. Check standalone account or card number on its own line (e.g. 300354736321)
-        val isolatedAccountMatch = Regex("(?m)^\\s*(\\d{8,16})\\s*$").find(text)
+        // 2. Explicit account/card prefixes keeping FULL account number (e.g. حساب1256573706, حساب70832304, از حساب: 10.1234.5678)
+        val accountPrefixMatch = Regex("(?:شماره\\s*حساب|شماره\\s*کارت|حساب|کارت)\\s*[:\\-]?\\s*([\\d.]{4,20})").find(text)
+        if (accountPrefixMatch != null) {
+            return accountPrefixMatch.groupValues[1].trim()
+        }
+
+        // 3. Standalone account or card number on its own line (e.g. 300361963447 or 300354736321)
+        val isolatedAccountMatch = Regex("(?m)^\\s*(\\d{6,16})\\s*$").find(text)
         if (isolatedAccountMatch != null) {
-            val acc = isolatedAccountMatch.groupValues[1]
-            return acc.takeLast(4)
+            return isolatedAccountMatch.groupValues[1].trim()
         }
 
-        // 3. Check first line if it's purely digits (e.g. 300354736321)
+        // 4. First line if purely digits
         val firstLine = text.lines().firstOrNull()?.trim() ?: ""
-        if (firstLine.matches(Regex("^\\d{8,16}$"))) {
-            return firstLine.takeLast(4)
+        if (firstLine.matches(Regex("^\\d{4,16}$"))) {
+            return firstLine
         }
 
-        // 4. Standard explicit card/account prefixes
-        val cardPatterns = listOf(
-            Regex("(?:کارت|حساب|شماره)\\s*[:\\-]?\\s*[*xX\\s-]*(\\d{4})"),
-            Regex("(?:کارت|حساب|از|به)\\s*[:\\-]?\\s*(\\d{4,16})"),
-            Regex("\\b(\\d{4})\\s*(?=مانده|موجودی|تاریخ|ساعت)")
+        // 5. Generic از/به followed by card/account digits
+        val fallbackPatterns = listOf(
+            Regex("(?:از|به)\\s*[:\\-]?\\s*(\\d{4,16})"),
+            Regex("\\b(\\d{4,16})\\s*(?=مانده|موجودی|تاریخ|ساعت)")
         )
-
-        for (pattern in cardPatterns) {
+        for (pattern in fallbackPatterns) {
             val match = pattern.find(text)
             if (match != null) {
-                val group = match.groupValues.last { it.isNotBlank() }
-                return if (group.length > 4) group.takeLast(4) else group
+                return match.groupValues[1].trim()
             }
         }
         return "کارت اصلی"
     }
 
-    private fun detectIsDeposit(text: String): Boolean {
-        // 1. Strict regex for amount directly followed by or preceded by + or -
-        // e.g., 50,025,000- or -50,025,000 or 50,025,000+ or +50,025,000
-        val amountMinus = Regex("(?:^|\\s)([\\d]{1,3}(?:,[\\d]{3})+)\\s*\\-|\\-\\s*([\\d]{1,3}(?:,[\\d]{3})+)(?:\\s|$)").find(text)
-        val amountPlus = Regex("(?:^|\\s)([\\d]{1,3}(?:,[\\d]{3})+)\\s*\\+|\\+\\s*([\\d]{1,3}(?:,[\\d]{3})+)(?:\\s|$)").find(text)
+    private fun detectIsDeposit(text: String, matchedTemplate: BankSmsTemplate? = null): Boolean {
+        // Remove date-time tokens so "-" in "1405/8/24-17:38" or "08/24-13:14" never interferes
+        val textWithoutDates = text
+            .replace(Regex("\\d{2,4}[/-]\\d{1,2}[/-]\\d{1,2}(?:\\s*[- ]\\s*\\d{1,2}:\\d{2})?"), " ")
+            .replace(Regex("(?m)(?:^|\\s)\\d{1,2}[/-]\\d{1,2}\\s*-\\s*\\d{1,2}:\\d{2}"), " ")
+
+        // 1. Strict rule: trailing or leading + (Deposit) and - (Withdrawal) on amounts, even glued to Persian text (e.g., پایا3,268,000+)
+        val amountMinus = Regex("(?<![/\\d:])(?:\\d{1,3}(?:,\\d{3})+|\\d{3,})\\s*\\-(?!\\s*\\d)|(?<![/\\d:])\\-\\s*(?:\\d{1,3}(?:,\\d{3})+|\\d{3,})(?![/\\d:])").find(textWithoutDates)
+        val amountPlus = Regex("(?<![/\\d:])(?:\\d{1,3}(?:,\\d{3})+|\\d{3,})\\s*\\+(?!\\s*\\d)|(?<![/\\d:])\\+\\s*(?:\\d{1,3}(?:,\\d{3})+|\\d{3,})(?![/\\d:])").find(textWithoutDates)
 
         if (amountMinus != null && amountPlus == null) {
             return false // Withdrawal
@@ -237,7 +356,7 @@ object BankSmsParser {
             return true // Deposit
         }
 
-        // 2. Explicit words (without treating lone dashes from dates as withdrawal)
+        // 2. Explicit keywords
         val depositWords = listOf(
             "واریز", "واریز به", "سود سپرده", "حقوق", "انتقال به کارت شما",
             "انتقال به حساب شما", "دریافت وجه", "شارژ حساب", "واریز پایا", "واریز ساتنا",
@@ -245,7 +364,7 @@ object BankSmsParser {
         )
         val withdrawalWords = listOf(
             "برداشت", "برداشت از", "خرید", "خرید اینترنتی", "انتقال از",
-            "انتقال وجه", "کارت به کارت به", "پرداخت قبض", "کسر", "withdrawal"
+            "کارت به کارت به", "پرداخت قبض", "کسر", "withdrawal"
         )
 
         val hasDeposit = depositWords.any { text.contains(it, ignoreCase = true) }
@@ -254,35 +373,44 @@ object BankSmsParser {
         return when {
             hasDeposit && !hasWithdrawal -> true
             hasWithdrawal && !hasDeposit -> false
-            text.contains("واریز:") || text.contains("واریز :") -> true
-            text.contains("برداشت:") || text.contains("برداشت :") -> false
+            matchedTemplate?.typePattern == "KEYWORD_DEPOSIT" -> true
+            matchedTemplate?.typePattern == "KEYWORD_WITHDRAWAL" -> false
             else -> false
         }
     }
 
     private fun detectAmount(text: String): Long? {
+        // Exclude balance expressions so balance numbers are never captured as transaction amounts
+        val textWithoutBalance = text
+            .lines()
+            .filterNot { Regex("^\\s*(?:مانده|موجودی|موجودى)\\b").containsMatchIn(it) }
+            .joinToString("\n")
+            .replace(Regex("(?:مانده|موجودی|موجودى)\\s*[:\\-]?\\s*[\\d,]+(?:\\s*(?:ریال|تومان|تومن))?"), "")
+
+        val textCleanedForAmounts = textWithoutBalance
+            .replace(Regex("\\d{2,4}[/-]\\d{1,2}[/-]\\d{1,2}(?:\\s*[- ]\\s*\\d{1,2}:\\d{2})?"), " ")
+            .replace(Regex("(?m)(?:^|\\s)\\d{1,2}[/-]\\d{1,2}\\s*-\\s*\\d{1,2}:\\d{2}"), " ")
+
         val amountPatterns = listOf(
-            // 1. Amount with trailing sign, e.g., 50,025,000- or 50,025,000+
-            Regex("([\\d]{1,3}(?:,[\\d]{3})+)\\s*[+\\-]"),
-            // 2. Amount with leading sign, e.g., -50,025,000 or +50,025,000
-            Regex("[+\\-]\\s*([\\d]{1,3}(?:,[\\d]{3})+)"),
-            // 3. مبلغ: 150,000 or واریز: 150,000 or برداشت: 150,000
-            Regex("(?:مبلغ|واریز|برداشت|خرید|کسر)\\s*[:\\-]?\\s*([\\d,]+)"),
-            // 4. 150,000 ریال or 15,000 تومان
-            Regex("([\\d,]{4,})\\s*(?:ریال|تومان|تومن)"),
-            // 5. Standalone comma formatted number (exclude lines with مانده or موجودی)
-            Regex("([\\d]{1,3}(?:,[\\d]{3})+)")
+            // 1. Amount with trailing sign (e.g., 1,150,000- or پایا3,268,000+)
+            Regex("(?<![/\\d:])(\\d{1,3}(?:,\\d{3})+|\\d{4,})\\s*[+\\-](?!\\s*\\d)"),
+            // 2. Amount with leading sign (e.g., -1,150,000 or +3,268,000)
+            Regex("(?<![/\\d:])[+\\-]\\s*(\\d{1,3}(?:,\\d{3})+|\\d{4,})(?![/\\d:])"),
+            // 3. Keyword followed by optional colon/space and amount (e.g., واریز14,625 or مبلغ: 150,000)
+            Regex("(?:مبلغ|واریز|برداشت|خرید|کسر|پایا|ساتنا|انتقال)\\s*[:\\-]?\\s*([\\d,]+)"),
+            // 4. Explicit currency suffix
+            Regex("([\\d,]{3,})\\s*(?:ریال|تومان|تومن)"),
+            // 5. Comma-formatted standalone amount
+            Regex("(\\d{1,3}(?:,\\d{3})+)")
         )
 
-        // If SMS has multiple numbers (e.g. amount and balance), we exclude the balance number
         val balanceRaw = detectBalance(text)
 
         for (pattern in amountPatterns) {
-            val matches = pattern.findAll(text)
+            val matches = pattern.findAll(textCleanedForAmounts)
             for (match in matches) {
                 val numStr = match.groupValues[1]
                 val clean = numStr.replace(",", "").trim().toLongOrNull()
-                // Make sure we didn't accidentally capture the balance as the amount
                 if (clean != null && clean >= 100L) {
                     if (balanceRaw != null && clean == balanceRaw && matches.count() > 1) {
                         continue
@@ -297,7 +425,7 @@ object BankSmsParser {
     private fun detectBalance(text: String): Long? {
         val balancePatterns = listOf(
             Regex("(?:مانده|موجودی|موجودى)\\s*[:\\-]?\\s*([\\d,]+)"),
-            Regex("(?:مانده|موجودی|موجودى)[^\\d]*([\\d,]{4,})")
+            Regex("(?:مانده|موجودی|موجودى)[^\\d\\n]*([\\d,]{3,})")
         )
 
         for (pattern in balancePatterns) {
@@ -314,29 +442,62 @@ object BankSmsParser {
     }
 
     private fun detectDateTime(text: String): Triple<String, String, Long> {
-        // Matches 1405/8/21 or 1403/08/21 or 1405-8-21
-        val datePattern = Regex("(140[0-9])[/-](1[0-2]|0?[1-9])[/-](3[01]|[12][0-9]|0?[1-9])\\b")
-        val timePattern = Regex("([01]?[0-9]|2[0-3]):([0-5][0-9])")
+        // Priority 1: Full 4-digit Shamsi year (1405/8/24, 1403/08/21, 1405-8-23)
+        val fullDatePattern = Regex("(1[34]\\d{2})[/-](1[0-2]|0?[1-9])[/-](3[01]|[12]\\d|0?[1-9])(?![\\d])")
+        // Priority 2: 2-digit Shamsi year (05/08/20)
+        val shortYearDatePattern = Regex("(?<![/\\d.])(\\d{2})[/-](1[0-2]|0?[1-9])[/-](3[01]|[12]\\d|0?[1-9])(?![\\d.])")
+        // Priority 3: Month/Day only without year (08/24-13:14 or 08/24 13:14)
+        val monthDayPattern = Regex("(?m)(?:^|[\\s:])(1[0-2]|0?[1-9])/(3[01]|[12]\\d|0?[1-9])(?=\\s*(?:[- ]\\s*\\d{1,2}:\\d{2}|$))")
 
-        val dateMatch = datePattern.find(text)
+        val timePattern = Regex("([01]?\\d|2[0-3]):([0-5]\\d)")
+
+        val fullMatch = fullDatePattern.find(text)
+        val shortMatch = if (fullMatch == null) shortYearDatePattern.find(text) else null
+        val monthDayMatch = if (fullMatch == null && shortMatch == null) monthDayPattern.find(text) else null
         val timeMatch = timePattern.find(text)
 
-        var shamsiDate = JalaliCalendar.now().format()
+        val nowJalali = JalaliCalendar.now()
+        var shamsiDate = nowJalali.format()
         var timeString = JalaliCalendar.formatTime(System.currentTimeMillis())
         var timestamp = System.currentTimeMillis()
 
-        if (dateMatch != null) {
-            val year = dateMatch.groupValues[1].toInt()
-            val month = dateMatch.groupValues[2].toInt()
-            val day = dateMatch.groupValues[3].toInt()
-            shamsiDate = String.format("%04d/%02d/%02d", year, month, day)
+        val year: Int?
+        val month: Int?
+        val day: Int?
+
+        when {
+            fullMatch != null -> {
+                year = fullMatch.groupValues[1].toInt()
+                month = fullMatch.groupValues[2].toInt()
+                day = fullMatch.groupValues[3].toInt()
+            }
+            shortMatch != null -> {
+                val yy = shortMatch.groupValues[1].toInt()
+                year = if (yy in 80..99) 1300 + yy else 1400 + yy
+                month = shortMatch.groupValues[2].toInt()
+                day = shortMatch.groupValues[3].toInt()
+            }
+            monthDayMatch != null -> {
+                year = nowJalali.year
+                month = monthDayMatch.groupValues[1].toInt()
+                day = monthDayMatch.groupValues[2].toInt()
+            }
+            else -> {
+                year = null
+                month = null
+                day = null
+            }
+        }
+
+        if (year != null && month != null && day != null) {
+            shamsiDate = String.format(Locale.US, "%04d/%02d/%02d", year, month, day)
 
             var hour = 12
             var minute = 0
             if (timeMatch != null) {
                 hour = timeMatch.groupValues[1].toInt()
                 minute = timeMatch.groupValues[2].toInt()
-                timeString = String.format("%02d:%02d", hour, minute)
+                timeString = String.format(Locale.US, "%02d:%02d", hour, minute)
             }
 
             try {
@@ -346,22 +507,21 @@ object BankSmsParser {
                 timestamp = System.currentTimeMillis()
             }
         } else if (timeMatch != null) {
-            timeString = String.format("%02d:%02d", timeMatch.groupValues[1].toInt(), timeMatch.groupValues[2].toInt())
+            timeString = String.format(
+                Locale.US,
+                "%02d:%02d",
+                timeMatch.groupValues[1].toInt(),
+                timeMatch.groupValues[2].toInt()
+            )
         }
 
         return Triple(shamsiDate, timeString, timestamp)
     }
 
     /**
-     * Categorizes SMS according to user requirement:
-     * - "درآمد" (Income)
-     * - "هزینه" (General expense)
-     * - "خرید" (Purchase)
-     * - "انتقال" (Transfer)
-     * - "سایر" (Other)
+     * Categorizes SMS into "درآمد", "هزینه", "خرید", "انتقال", or "سایر".
      */
     fun detectCategory(text: String, isDeposit: Boolean, customRules: List<CategoryRule>): String {
-        // Check custom user rules first
         for (rule in customRules) {
             val keywords = rule.keywords.split(",").map { it.trim().lowercase() }.filter { it.isNotBlank() }
             for (kw in keywords) {
@@ -382,7 +542,12 @@ object BankSmsParser {
             return "خرید"
         }
 
-        // 2. Check "انتقال" (Transfer)
+        // 2. If deposit via Paya/Satna/واریز (e.g. پایا3,268,000+), prioritize "درآمد" unless explicit outgoing transfer
+        if (isDeposit && (lower.contains("واریز") || lower.contains("حقوق") || lower.contains("سود") || lower.contains("پایا") || lower.contains("ساتنا"))) {
+            return "درآمد"
+        }
+
+        // 3. Check "انتقال" (Transfer)
         val transferKeywords = listOf(
             "انتقال وجه", "کارت به کارت", "پایا", "ساتنا", "پل",
             "حواله", "انتقال از", "انتقال به", "شبا", "انتقال"
@@ -391,7 +556,7 @@ object BankSmsParser {
             return "انتقال"
         }
 
-        // 3. Check "درآمد" (Income / Deposit)
+        // 4. Check "درآمد" (Income / Deposit)
         val incomeKeywords = listOf(
             "واریز", "حقوق", "سود سپرده", "پاداش", "سود",
             "واریز پایا", "واریز نقدی", "واریز حقوق", "انتقال به کارت شما", "دریافت وجه"
@@ -400,7 +565,7 @@ object BankSmsParser {
             return "درآمد"
         }
 
-        // 4. Check "هزینه" (Expense / Withdrawal)
+        // 5. Check "هزینه" (Expense / Withdrawal)
         val expenseKeywords = listOf(
             "برداشت", "قبض", "کارمزد", "قسط", "خودپرداز",
             "عوارض", "بیمه", "شارژ", "پرداخت قبض", "برداشت وجه", "کسر"
@@ -409,12 +574,16 @@ object BankSmsParser {
             return "هزینه"
         }
 
-        // 5. Default fallback
         return "سایر"
     }
 
-    private fun detectDescription(smsText: String, category: String, bankName: String, cardNumber: String): String {
-        // Look for "خرید از XYZ"
+    private fun detectDescription(
+        smsText: String,
+        category: String,
+        bankName: String,
+        cardNumber: String,
+        isDeposit: Boolean
+    ): String {
         val buyMatch = Regex("خرید\\s*(?:از)?\\s*([^\n\r]+)").find(smsText)
         if (buyMatch != null) {
             val merchant = buyMatch.groupValues[1].take(35).trim()
@@ -423,7 +592,6 @@ object BankSmsParser {
             }
         }
 
-        // Look for "بابت XYZ"
         val forMatch = Regex("بابت\\s*([^\n\r]+)").find(smsText)
         if (forMatch != null) {
             val reason = forMatch.groupValues[1].take(35).trim()
@@ -432,7 +600,10 @@ object BankSmsParser {
             }
         }
 
-        // Look for "به XYZ" or "از XYZ"
+        if (isDeposit && smsText.contains("پایا")) {
+            return "واریز پایا - $bankName"
+        }
+
         val transferMatch = Regex("(?:به|از)\\s*(?:حساب|کارت)?\\s*([^\n\r,:]+)").find(smsText)
         if (transferMatch != null) {
             val party = transferMatch.groupValues[1].take(30).trim()
@@ -442,10 +613,10 @@ object BankSmsParser {
         }
 
         return when (category) {
-            "خرید" -> "خرید فروشگاهی"
-            "انتقال" -> "انتقال وجه"
-            "درآمد" -> "واریز به حساب ($cardNumber)"
-            "هزینه" -> "برداشت از حساب $bankName ($cardNumber)"
+            "خرید" -> "خرید فروشگاهی ($bankName)"
+            "انتقال" -> "انتقال وجه ($bankName)"
+            "درآمد" -> "واریز به حساب $bankName"
+            "هزینه" -> "برداشت از حساب $bankName"
             else -> "تراکنش $bankName ($cardNumber)"
         }
     }

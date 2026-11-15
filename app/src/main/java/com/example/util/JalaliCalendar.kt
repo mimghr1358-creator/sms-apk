@@ -143,6 +143,53 @@ object JalaliCalendar {
         return calendar.timeInMillis
     }
 
+    /**
+     * Normalizes a Shamsi date string (supports YYYY/M/D, YY/M/D, and Persian digits) to YYYY/MM/DD.
+     */
+    fun normalizeShamsiDate(input: String): String? {
+        val eng = NumberFormatUtils.toEnglishDigits(input).trim()
+        val match = Regex("^(\\d{2,4})[/-](\\d{1,2})[/-](\\d{1,2})$").find(eng) ?: return null
+        val rawYear = match.groupValues[1].toIntOrNull() ?: return null
+        val year = when {
+            rawYear in 1300..1500 -> rawYear
+            rawYear in 80..99 -> 1300 + rawYear
+            rawYear in 0..79 -> 1400 + rawYear
+            else -> return null
+        }
+        val month = match.groupValues[2].toIntOrNull() ?: return null
+        val day = match.groupValues[3].toIntOrNull() ?: return null
+        if (month !in 1..12) return null
+        val maxDay = when {
+            month <= 6 -> 31
+            month <= 11 -> 30
+            else -> 30
+        }
+        if (day !in 1..maxDay) return null
+        return String.format(Locale.US, "%04d/%02d/%02d", year, month, day)
+    }
+
+    /**
+     * Parses a Shamsi date string (YYYY/MM/DD or YY/MM/DD) and optional HH:mm time into epoch millis.
+     */
+    fun parseShamsiToTimestamp(shamsiDate: String, timeString: String = "12:00"): Long? {
+        val normalized = normalizeShamsiDate(shamsiDate) ?: return null
+        val parts = normalized.split("/")
+        val year = parts[0].toInt()
+        val month = parts[1].toInt()
+        val day = parts[2].toInt()
+
+        val engTime = NumberFormatUtils.toEnglishDigits(timeString).trim()
+        val timeMatch = Regex("^([01]?\\d|2[0-3]):([0-5]\\d)$").find(engTime)
+        val hour = timeMatch?.groupValues?.get(1)?.toIntOrNull() ?: 12
+        val minute = timeMatch?.groupValues?.get(2)?.toIntOrNull() ?: 0
+
+        return try {
+            toTimestamp(year, month, day) + (hour * 3600000L) + (minute * 60000L)
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     private fun toGregorian(jYear: Int, jMonth: Int, jDay: Int): IntArray {
         var jy = jYear - 979
         var jm = jMonth - 1

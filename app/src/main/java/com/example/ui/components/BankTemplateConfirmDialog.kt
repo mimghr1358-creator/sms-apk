@@ -20,6 +20,7 @@ import androidx.compose.ui.window.Dialog
 import com.example.data.model.ParsedSmsResult
 import com.example.ui.theme.ColorExpense
 import com.example.ui.theme.ColorIncome
+import com.example.util.JalaliCalendar
 import com.example.util.NumberFormatUtils
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -29,9 +30,10 @@ fun BankTemplateConfirmDialog(
     onDismiss: () -> Unit,
     onConfirmAndSaveTemplate: (ParsedSmsResult, saveAsTemplate: Boolean) -> Unit
 ) {
-    var bankName by remember { mutableStateOf(initialResult.bankName) }
+    var bankName by remember { mutableStateOf(if (initialResult.bankName == "نامشخص") "" else initialResult.bankName) }
     var cardNumber by remember { mutableStateOf(initialResult.cardNumber) }
     var isDeposit by remember { mutableStateOf(initialResult.type == "DEPOSIT") }
+    var isRialBank by remember { mutableStateOf(initialResult.isRialConverted) }
     var amountText by remember { mutableStateOf(initialResult.amountTomans.toString()) }
     var balanceText by remember { mutableStateOf(initialResult.balanceTomans?.toString() ?: "") }
     var shamsiDate by remember { mutableStateOf(initialResult.shamsiDate) }
@@ -39,9 +41,13 @@ fun BankTemplateConfirmDialog(
     var selectedCategory by remember { mutableStateOf(initialResult.category) }
     var description by remember { mutableStateOf(initialResult.description) }
     var saveAsTemplate by remember { mutableStateOf(true) }
+    var dateError by remember { mutableStateOf<String?>(null) }
 
     val categories = listOf("هزینه", "خرید", "انتقال", "درآمد", "سایر")
-    val popularBanks = listOf("بانک ملت", "بانک ملی", "بلوبانک", "بانک سامان", "بانک پاسارگاد", "بانک تجارت", "بانک صادرات", "بانک سپه", "بانک رسالت")
+    val popularBanks = listOf(
+        "بانک مهر", "بانک ملت", "بانک رفاه", "بانک ملی", "بلوبانک",
+        "بانک سامان", "بانک پاسارگاد", "بانک تجارت", "بانک صادرات", "بانک سپه", "بانک رسالت"
+    )
 
     Dialog(onDismissRequest = onDismiss) {
         Card(
@@ -63,13 +69,13 @@ fun BankTemplateConfirmDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "تایید و آموزش قالب پیامک بانک",
+                            text = "اصلاح، تایید و آموزش قالب بانک",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                         )
                         Text(
-                            text = "اطلاعات استخراج‌شده را بررسی و در صورت نیاز اصلاح کنید",
+                            text = "تاریخ، بانک، حساب و نوع تراکنش را بررسی و اصلاح کنید",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -83,13 +89,13 @@ fun BankTemplateConfirmDialog(
 
                 // 1. Bank Name Selection
                 Text(
-                    text = "۱. نام بانک فرستنده:",
+                    text = "۱. نام بانک:",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
                 )
                 OutlinedTextField(
                     value = bankName,
                     onValueChange = { bankName = it },
-                    label = { Text("نام بانک") },
+                    label = { Text("نام بانک (مثال: بانک مهر)") },
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth().testTag("template_bank_input")
                 )
@@ -110,20 +116,20 @@ fun BankTemplateConfirmDialog(
 
                 // 2. Card/Account Number
                 Text(
-                    text = "۲. شماره کارت یا شماره حساب:",
+                    text = "۲. شماره حساب یا کارت:",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
                 )
                 OutlinedTextField(
                     value = cardNumber,
                     onValueChange = { cardNumber = it },
-                    label = { Text("شماره کارت یا ۴ رقم آخر") },
+                    label = { Text("شماره حساب کامل یا کارت") },
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth().testTag("template_card_input")
                 )
 
                 // 3. Transaction Type (Deposit vs Withdrawal)
                 Text(
-                    text = "۳. نوع تراکنش:",
+                    text = "۳. نوع تراکنش (+ واریز / - برداشت):",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
                 )
                 Row(
@@ -136,7 +142,7 @@ fun BankTemplateConfirmDialog(
                             isDeposit = false
                             if (selectedCategory == "درآمد") selectedCategory = "هزینه"
                         },
-                        label = { Text("برداشت از حساب (هزینه)", fontWeight = FontWeight.Bold) },
+                        label = { Text("برداشت (-)", fontWeight = FontWeight.Bold) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = ColorExpense.copy(alpha = 0.15f),
                             selectedLabelColor = ColorExpense
@@ -149,7 +155,7 @@ fun BankTemplateConfirmDialog(
                             isDeposit = true
                             if (selectedCategory == "هزینه" || selectedCategory == "خرید") selectedCategory = "درآمد"
                         },
-                        label = { Text("واریز به حساب (درآمد)", fontWeight = FontWeight.Bold) },
+                        label = { Text("واریز (+)", fontWeight = FontWeight.Bold) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = ColorIncome.copy(alpha = 0.15f),
                             selectedLabelColor = ColorIncome
@@ -158,9 +164,58 @@ fun BankTemplateConfirmDialog(
                     )
                 }
 
-                // 4. Amount
+                // 4. SMS Currency Unit per bank
                 Text(
-                    text = "۴. مبلغ تراکنش (به تومان):",
+                    text = "۴. واحد اعداد در پیامک این بانک:",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = isRialBank,
+                        onClick = {
+                            if (!isRialBank) {
+                                isRialBank = true
+                                val currentAmt = NumberFormatUtils.extractCleanNumber(amountText)
+                                if (currentAmt != null && currentAmt >= 10L) {
+                                    amountText = (currentAmt / 10L).toString()
+                                }
+                                val currentBal = NumberFormatUtils.extractCleanNumber(balanceText)
+                                if (currentBal != null && currentBal >= 10L) {
+                                    balanceText = (currentBal / 10L).toString()
+                                }
+                            }
+                        },
+                        label = { Text("ریال (تبدیل به تومان)", fontSize = 11.sp) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilterChip(
+                        selected = !isRialBank,
+                        onClick = {
+                            if (isRialBank) {
+                                isRialBank = false
+                                if (initialResult.originalAmount > 0) {
+                                    amountText = initialResult.originalAmount.toString()
+                                } else {
+                                    val currentAmt = NumberFormatUtils.extractCleanNumber(amountText)
+                                    if (currentAmt != null) amountText = (currentAmt * 10L).toString()
+                                }
+                                val currentBal = NumberFormatUtils.extractCleanNumber(balanceText)
+                                if (currentBal != null) {
+                                    balanceText = (currentBal * 10L).toString()
+                                }
+                            }
+                        },
+                        label = { Text("تومان (عدد مستقیم)", fontSize = 11.sp) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                // 5. Amount
+                Text(
+                    text = "۵. مبلغ تراکنش (به تومان):",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
                 )
                 OutlinedTextField(
@@ -169,15 +224,15 @@ fun BankTemplateConfirmDialog(
                     label = { Text("مبلغ به تومان") },
                     supportingText = {
                         val num = NumberFormatUtils.extractCleanNumber(amountText) ?: 0L
-                        Text("نمایش: ${NumberFormatUtils.formatWithCommas(num)} تومان (معادل ${NumberFormatUtils.formatWithCommas(num * 10L)} ریال)")
+                        Text("نمایش: ${NumberFormatUtils.formatWithCommas(num)} تومان")
                     },
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth().testTag("template_amount_input")
                 )
 
-                // 5. Balance
+                // 6. Balance
                 Text(
-                    text = "۵. مانده حساب پس از تراکنش (اختیاری):",
+                    text = "۶. مانده حساب پس از تراکنش (تومان):",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
                 )
                 OutlinedTextField(
@@ -193,9 +248,9 @@ fun BankTemplateConfirmDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                // 6. Date & Time
+                // 7. Date & Time
                 Text(
-                    text = "۶. تاریخ و ساعت:",
+                    text = "۷. اصلاح تاریخ شمسی و ساعت:",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
                 )
                 Row(
@@ -204,23 +259,34 @@ fun BankTemplateConfirmDialog(
                 ) {
                     OutlinedTextField(
                         value = shamsiDate,
-                        onValueChange = { shamsiDate = it },
-                        label = { Text("تاریخ شمسی (۱۴۰۵/۰۸/۲۱)") },
+                        onValueChange = {
+                            shamsiDate = it
+                            dateError = null
+                        },
+                        label = { Text("تاریخ (۱۴۰۵/۰۸/۲۴)") },
+                        isError = dateError != null,
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1.3f)
+                        modifier = Modifier.weight(1.3f).testTag("template_date_input")
                     )
                     OutlinedTextField(
                         value = timeString,
                         onValueChange = { timeString = it },
-                        label = { Text("ساعت (۱۴:۲۷)") },
+                        label = { Text("ساعت (۱۷:۳۸)") },
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f).testTag("template_time_input")
+                    )
+                }
+                if (dateError != null) {
+                    Text(
+                        text = dateError!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
                     )
                 }
 
-                // 7. Category
+                // 8. Category & Description
                 Text(
-                    text = "۷. دسته‌بندی پیش‌فرض:",
+                    text = "۸. دسته‌بندی و توضیحات:",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
                 )
                 Row(
@@ -237,8 +303,16 @@ fun BankTemplateConfirmDialog(
                         )
                     }
                 }
+                OutlinedTextField(
+                    value = description,
+                    onValueChange = { description = it },
+                    label = { Text("بابت / توضیحات") },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
 
                 // Checkbox: Save template for future auto-detection
+                val effectiveBankLabel = bankName.trim().ifBlank { "این بانک" }
                 Surface(
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
                     shape = RoundedCornerShape(12.dp),
@@ -254,13 +328,13 @@ fun BankTemplateConfirmDialog(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "ذخیره به عنوان قالب دائمی $bankName جهت شناسایی خودکار پیامک‌های بعدی",
+                            text = "ذخیره به عنوان الگوی دائمی $effectiveBankLabel (پیامک‌های بعدی این بانک خودکار شناسایی و اعمال می‌شوند)",
                             style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(6.dp))
 
                 // Actions
                 Row(
@@ -277,18 +351,36 @@ fun BankTemplateConfirmDialog(
 
                     Button(
                         onClick = {
+                            val normalizedDate = JalaliCalendar.normalizeShamsiDate(shamsiDate)
+                            val parsedTs = if (normalizedDate != null) {
+                                JalaliCalendar.parseShamsiToTimestamp(normalizedDate, timeString)
+                            } else null
+
+                            if (normalizedDate == null || parsedTs == null) {
+                                dateError = "فرمت تاریخ باید به شکل 1405/08/24 باشد"
+                                return@Button
+                            }
+
                             val cleanAmount = NumberFormatUtils.extractCleanNumber(amountText) ?: 0L
                             val cleanBalance = NumberFormatUtils.extractCleanNumber(balanceText)
+                            val finalBank = bankName.trim().ifBlank { "بانک من" }
+                            val finalCard = NumberFormatUtils.toEnglishDigits(cardNumber).trim().ifBlank { "کارت اصلی" }
+                            val engTime = NumberFormatUtils.toEnglishDigits(timeString).trim().ifBlank { "12:00" }
+
                             val updated = initialResult.copy(
-                                bankName = bankName.trim().ifBlank { "بانک من" },
-                                cardNumber = cardNumber.trim().ifBlank { "کارت اصلی" },
+                                bankName = finalBank,
+                                cardNumber = finalCard,
                                 type = if (isDeposit) "DEPOSIT" else "WITHDRAWAL",
                                 amountTomans = cleanAmount,
                                 balanceTomans = cleanBalance,
-                                shamsiDate = shamsiDate.trim(),
-                                timeString = timeString.trim(),
+                                shamsiDate = normalizedDate,
+                                timeString = engTime,
+                                timestamp = parsedTs,
                                 category = selectedCategory,
-                                description = description.ifBlank { if (isDeposit) "واریز به حساب $bankName" else "برداشت از حساب $bankName" },
+                                isRialConverted = isRialBank,
+                                description = description.trim().ifBlank {
+                                    if (isDeposit) "واریز به حساب $finalBank" else "برداشت از حساب $finalBank"
+                                },
                                 isValid = cleanAmount > 0
                             )
                             onConfirmAndSaveTemplate(updated, saveAsTemplate)
@@ -298,7 +390,7 @@ fun BankTemplateConfirmDialog(
                     ) {
                         Icon(Icons.Default.Savings, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("تایید و ذخیره الگو")
+                        Text("تایید و ذخیره")
                     }
                 }
             }

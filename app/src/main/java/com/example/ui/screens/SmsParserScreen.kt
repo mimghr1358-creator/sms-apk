@@ -171,7 +171,7 @@ fun SmsParserScreen(
                 onValueChange = { viewModel.onSmsInputChanged(it) },
                 label = { Text(if (isBulkMode) "متن چندین پیامک بانکی را اینجا وارد کنید..." else "متن پیامک بانکی را اینجا جای‌گذاری (Paste) کنید...") },
                 placeholder = {
-                    Text("مثال:\n300354736321\n50,025,000-\n1405/8/21-14:27\nمانده:76,328,011")
+                    Text("مثال:\n300361963447\n1,150,000-\n1405/8/24-17:38\nمانده:5,690,168")
                 },
                 minLines = 4,
                 maxLines = 8,
@@ -217,7 +217,7 @@ fun SmsParserScreen(
                     ) {
                         Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("بررسی و آموزش قالب", fontSize = 13.sp)
+                        Text("اصلاح و آموزش قالب", fontSize = 13.sp)
                     }
                 }
 
@@ -285,7 +285,7 @@ fun ParsedResultCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Matched Template Badge if detected by learned template
+            // Matched Template Badge or Unknown Bank Warning
             if (!result.matchedTemplateTitle.isNullOrBlank()) {
                 Surface(
                     color = MaterialTheme.colorScheme.primaryContainer,
@@ -307,6 +307,30 @@ fun ParsedResultCard(
                             text = "الگوی تطبیق‌یافته: ${result.matchedTemplateTitle}",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                }
+            } else if (result.bankName == "نامشخص") {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Warning,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "نام بانک شناسایی نشد — روی «اصلاح و آموزش قالب» بزنید تا برای پیامک‌های بعدی ذخیره شود.",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onErrorContainer
                         )
                     }
                 }
@@ -440,7 +464,7 @@ fun ParsedResultCard(
                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
                 )
                 Text(
-                    text = "کارت/حساب: ${NumberFormatUtils.toPersianDigits(result.cardNumber)}",
+                    text = "حساب/کارت: ${NumberFormatUtils.toPersianDigits(result.cardNumber)}",
                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
                 )
             }
@@ -458,17 +482,49 @@ fun ParsedResultCard(
             if (result.balanceTomans != null) {
                 Text(
                     text = "مانده موجودی: ${NumberFormatUtils.formatWithCommas(result.balanceTomans)} تومان",
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
-            // Date & Time
-            Text(
-                text = "زمان: ${NumberFormatUtils.toPersianDigits(result.shamsiDate)} ساعت ${NumberFormatUtils.toPersianDigits(result.timeString)}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            // Date & Time with quick edit action
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Schedule,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "تاریخ و ساعت: ${NumberFormatUtils.toPersianDigits(result.shamsiDate)} - ${NumberFormatUtils.toPersianDigits(result.timeString)}",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium)
+                        )
+                    }
+                    if (onTrainTemplate != null) {
+                        TextButton(
+                            onClick = onTrainTemplate,
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                        ) {
+                            Text("اصلاح", fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
 
             // Error notice if invalid
             if (!result.isValid) {
@@ -489,11 +545,11 @@ fun ParsedResultCard(
                     OutlinedButton(
                         onClick = onTrainTemplate,
                         shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1.1f)
                     ) {
                         Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("بررسی و آموزش قالب", fontSize = 12.sp)
+                        Text("اصلاح و آموزش قالب", fontSize = 12.sp)
                     }
                 }
 

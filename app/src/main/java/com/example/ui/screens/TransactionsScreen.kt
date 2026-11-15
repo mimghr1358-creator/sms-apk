@@ -32,9 +32,10 @@ fun TransactionsScreen(
 ) {
     val context = LocalContext.current
     val transactions by viewModel.filteredTransactions.collectAsState()
-    val cards by viewModel.allCards.collectAsState()
+    val availableBanks by viewModel.availableBanks.collectAsState()
     val selectedCategory by viewModel.selectedCategoryFilter.collectAsState()
     val selectedDateFilter by viewModel.selectedDateFilter.collectAsState()
+    val selectedBank by viewModel.selectedBankFilter.collectAsState()
     val selectedCard by viewModel.selectedCardFilter.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
 
@@ -83,6 +84,43 @@ fun TransactionsScreen(
             }
         }
 
+        // Bank Name Filter Chips ("به تفکیک نام بانک")
+        if (availableBanks.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 2.dp)
+                    .testTag("transactions_bank_filter_row"),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    selected = selectedBank == null,
+                    onClick = { viewModel.selectedBankFilter.value = null },
+                    label = { Text("همه بانک‌ها") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.AccountBalance,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    shape = RoundedCornerShape(10.dp)
+                )
+                availableBanks.forEach { bank ->
+                    FilterChip(
+                        selected = selectedBank == bank,
+                        onClick = {
+                            viewModel.selectedBankFilter.value = if (selectedBank == bank) null else bank
+                        },
+                        label = { Text(bank) },
+                        shape = RoundedCornerShape(10.dp)
+                    )
+                }
+            }
+        }
+
         // Category Filter Chips
         Row(
             modifier = Modifier
@@ -127,7 +165,7 @@ fun TransactionsScreen(
                 InputChip(
                     selected = true,
                     onClick = { viewModel.selectedCardFilter.value = null },
-                    label = { Text("کارت: ${NumberFormatUtils.toPersianDigits(selectedCard ?: "")}") },
+                    label = { Text("حساب/کارت: ${NumberFormatUtils.toPersianDigits(selectedCard ?: "")}") },
                     trailingIcon = { Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp)) }
                 )
             }

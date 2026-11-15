@@ -139,13 +139,17 @@ fun BankCardItem(
                     }
                 }
 
-                // Middle: Masked card number
+                // Middle: Account or Masked Card number
                 Text(
-                    text = "••••  ••••  ••••  ${NumberFormatUtils.toPersianDigits(card.cardNumber)}",
+                    text = if (card.cardNumber.length <= 4) {
+                        "••••  ••••  ••••  ${NumberFormatUtils.toPersianDigits(card.cardNumber)}"
+                    } else {
+                        "حساب: ${NumberFormatUtils.toPersianDigits(card.cardNumber)}"
+                    },
                     style = MaterialTheme.typography.titleMedium.copy(
-                        color = Color.White.copy(alpha = 0.9f),
+                        color = Color.White.copy(alpha = 0.92f),
                         fontWeight = FontWeight.Medium,
-                        letterSpacing = 2.sp
+                        letterSpacing = if (card.cardNumber.length <= 4) 2.sp else 0.5.sp
                     )
                 )
 

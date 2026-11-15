@@ -8,6 +8,15 @@ data class CategorySummary(
     val colorHex: Long = 0xFF64748B
 )
 
+data class BankSummary(
+    val bankName: String,
+    val totalIncome: Long,
+    val totalExpense: Long,
+    val totalBalance: Long,
+    val accountCount: Int,
+    val transactionCount: Int
+)
+
 enum class DateRangeFilter(val title: String) {
     ALL("همه"),
     TODAY("امروز"),

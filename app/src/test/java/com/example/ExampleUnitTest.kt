@@ -129,24 +129,132 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun testUserMellatSms() {
+    fun testUserBankMehrSms1() {
         val sms = """
+            ${'\u202A'}300361963447${'\u202C'}
+            1,150,000-
+            1405/8/24-17:38
+            مانده:5,690,168
+        """.trimIndent()
+
+        val parsed = BankSmsParser.parse(sms)
+        assertTrue(parsed.isValid)
+        assertEquals("بانک مهر", parsed.bankName)
+        assertEquals("300361963447", parsed.cardNumber)
+        assertEquals("WITHDRAWAL", parsed.type)
+        assertEquals(1150000L, parsed.originalAmount)
+        assertEquals(115000L, parsed.amountTomans)
+        assertEquals(569016L, parsed.balanceTomans)
+        assertEquals("1405/08/24", parsed.shamsiDate)
+        assertEquals("17:38", parsed.timeString)
+        assertEquals("هزینه", parsed.category)
+    }
+
+    @Test
+    fun testUserBankMehrSms2() {
+        val sms = """
+            300354736321
+            2,000,000-
+            1405/8/23-20:04
+            مانده:51,946,011
+        """.trimIndent()
+
+        val parsed = BankSmsParser.parse(sms)
+        assertTrue(parsed.isValid)
+        assertEquals("بانک مهر", parsed.bankName)
+        assertEquals("300354736321", parsed.cardNumber)
+        assertEquals("WITHDRAWAL", parsed.type)
+        assertEquals(2000000L, parsed.originalAmount)
+        assertEquals(200000L, parsed.amountTomans)
+        assertEquals(5194601L, parsed.balanceTomans)
+        assertEquals("1405/08/23", parsed.shamsiDate)
+        assertEquals("20:04", parsed.timeString)
+    }
+
+    @Test
+    fun testUserBankMellatSms() {
+        val sms = """
+            حساب1256573706
+            واریز14,625
+            مانده4,071,016
+            05/08/20-08:43
+        """.trimIndent()
+
+        val parsed = BankSmsParser.parse(sms)
+        assertTrue(parsed.isValid)
+        assertEquals("بانک ملت", parsed.bankName)
+        assertEquals("1256573706", parsed.cardNumber)
+        assertEquals("DEPOSIT", parsed.type)
+        assertEquals(14625L, parsed.originalAmount)
+        assertEquals(1462L, parsed.amountTomans)
+        assertEquals(407101L, parsed.balanceTomans)
+        assertEquals("1405/08/20", parsed.shamsiDate)
+        assertEquals("08:43", parsed.timeString)
+        assertEquals("درآمد", parsed.category)
+    }
+
+    @Test
+    fun testUserBankRefahSms() {
+        val sms = """
+            حساب70832304
+            پایا3,268,000+
+            مانده6,478,153
+            08/24-13:14
+        """.trimIndent()
+
+        val parsed = BankSmsParser.parse(sms)
+        assertTrue(parsed.isValid)
+        assertEquals("بانک رفاه", parsed.bankName)
+        assertEquals("70832304", parsed.cardNumber)
+        assertEquals("DEPOSIT", parsed.type)
+        assertEquals(3268000L, parsed.originalAmount)
+        assertEquals(326800L, parsed.amountTomans)
+        assertEquals(647815L, parsed.balanceTomans)
+        assertTrue(parsed.shamsiDate.endsWith("/08/24"))
+        assertEquals("13:14", parsed.timeString)
+        assertEquals("درآمد", parsed.category)
+    }
+
+    @Test
+    fun testTemplateMatchingPreservesDistinctAccountAndUnit() {
+        val mehrTemplate = com.example.data.model.BankSmsTemplate(
+            bankName = "بانک مهر",
+            templateTitle = "الگوی اختصاصی بانک مهر",
+            sampleSms = "300361963447\n1,150,000-\n1405/8/24-17:38\nمانده:5,690,168",
+            cardIdentifier = "300361963447",
+            typePattern = "SIGN_INDICATOR",
+            defaultCategory = "هزینه",
+            isRial = false
+        )
+
+        val secondAccountSms = """
             300354736321
             50,025,000-
             1405/8/21-14:27
             مانده:76,328,011
         """.trimIndent()
 
-        val parsed = BankSmsParser.parse(sms)
+        val parsed = BankSmsParser.parse(secondAccountSms, templates = listOf(mehrTemplate))
         assertTrue(parsed.isValid)
-        assertEquals("بانک ملت", parsed.bankName)
-        assertEquals("6321", parsed.cardNumber)
+        assertEquals("بانک مهر", parsed.bankName)
+        assertEquals("300354736321", parsed.cardNumber)
         assertEquals("WITHDRAWAL", parsed.type)
-        assertEquals(50025000L, parsed.originalAmount)
-        assertEquals(5002500L, parsed.amountTomans)
-        assertEquals(7632801L, parsed.balanceTomans)
+        // Since template isRial = false, amounts are kept directly in Tomans
+        assertEquals(50025000L, parsed.amountTomans)
+        assertEquals(76328011L, parsed.balanceTomans)
         assertEquals("1405/08/21", parsed.shamsiDate)
         assertEquals("14:27", parsed.timeString)
-        assertEquals("هزینه", parsed.category)
+    }
+
+    @Test
+    fun testJalaliNormalizeAndTimestamp() {
+        assertEquals("1405/08/20", JalaliCalendar.normalizeShamsiDate("05/8/20"))
+        assertEquals("1405/08/24", JalaliCalendar.normalizeShamsiDate("۱۴۰۵/۸/۲۴"))
+        assertNull(JalaliCalendar.normalizeShamsiDate("1405/13/01"))
+
+        val ts = JalaliCalendar.parseShamsiToTimestamp("1405/08/24", "17:38")
+        assertNotNull(ts)
+        assertTrue(ts!! > 0L)
     }
 }
+

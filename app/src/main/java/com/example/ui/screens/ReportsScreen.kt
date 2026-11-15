@@ -32,11 +32,14 @@ fun ReportsScreen(
 ) {
     val context = LocalContext.current
     val selectedDateFilter by viewModel.selectedDateFilter.collectAsState()
+    val selectedBank by viewModel.selectedBankFilter.collectAsState()
     val selectedCard by viewModel.selectedCardFilter.collectAsState()
+    val availableBanks by viewModel.availableBanks.collectAsState()
     val cards by viewModel.allCards.collectAsState()
     val income by viewModel.filteredIncome.collectAsState()
     val expense by viewModel.filteredExpense.collectAsState()
     val categories by viewModel.categorySummaries.collectAsState()
+    val bankSummaries by viewModel.bankSummaries.collectAsState()
     val transactions by viewModel.filteredTransactions.collectAsState()
 
     Column(
@@ -63,7 +66,7 @@ fun ReportsScreen(
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                     )
                     Text(
-                        text = "بررسی جریان درآمد و هزینه در بازه‌های تاریخی",
+                        text = "بررسی جریان درآمد و هزینه به تفکیک بانک و بازه زمانی",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -98,10 +101,43 @@ fun ReportsScreen(
                 }
             }
 
-            // Card filter selector
-            if (cards.isNotEmpty()) {
+            // Bank Name filter selector ("به تفکیک نام بانک")
+            if (availableBanks.isNotEmpty()) {
                 Text(
-                    text = "فیلتر بر اساس کارت بانکی:",
+                    text = "فیلتر به تفکیک نام بانک:",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .testTag("reports_bank_filter_row"),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = selectedBank == null,
+                        onClick = { viewModel.selectedBankFilter.value = null },
+                        label = { Text("همه بانک‌ها") },
+                        shape = RoundedCornerShape(10.dp)
+                    )
+                    availableBanks.forEach { bank ->
+                        FilterChip(
+                            selected = selectedBank == bank,
+                            onClick = {
+                                viewModel.selectedBankFilter.value = if (selectedBank == bank) null else bank
+                            },
+                            label = { Text(bank) },
+                            shape = RoundedCornerShape(10.dp)
+                        )
+                    }
+                }
+            }
+
+            // Card filter selector
+            val cardsToShow = if (selectedBank == null) cards else cards.filter { it.bankName == selectedBank }
+            if (cardsToShow.isNotEmpty()) {
+                Text(
+                    text = "فیلتر بر اساس حساب / کارت:",
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
                 )
                 Row(
@@ -113,10 +149,10 @@ fun ReportsScreen(
                     FilterChip(
                         selected = selectedCard == null,
                         onClick = { viewModel.selectedCardFilter.value = null },
-                        label = { Text("تمام کارت‌ها") },
+                        label = { Text("تمام حساب‌ها") },
                         shape = RoundedCornerShape(10.dp)
                     )
-                    cards.forEach { card ->
+                    cardsToShow.forEach { card ->
                         FilterChip(
                             selected = selectedCard == card.cardNumber,
                             onClick = { viewModel.selectedCardFilter.value = card.cardNumber },
@@ -132,6 +168,87 @@ fun ReportsScreen(
                 income = income,
                 expense = expense
             )
+
+            // Per-Bank Performance & Balance Breakdown ("به تفکیک نام بانک")
+            if (bankSummaries.isNotEmpty()) {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("reports_bank_breakdown_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = "عملکرد مالی و موجودی به تفکیک نام بانک",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                        )
+                        bankSummaries.forEachIndexed { index, summary ->
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = summary.bankName,
+                                            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Text(
+                                            text = "${NumberFormatUtils.toPersianDigits(summary.accountCount.toString())} حساب | ${NumberFormatUtils.toPersianDigits(summary.transactionCount.toString())} تراکنش",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "موجودی فعلی:",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = "${NumberFormatUtils.formatWithCommas(summary.totalBalance)} تومان",
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold)
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "واریز: +${NumberFormatUtils.formatWithCommas(summary.totalIncome)}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = com.example.ui.theme.ColorIncome
+                                        )
+                                        Text(
+                                            text = "برداشت: -${NumberFormatUtils.formatWithCommas(summary.totalExpense)}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = com.example.ui.theme.ColorExpense
+                                        )
+                                    }
+                                }
+                            }
+                            if (index < bankSummaries.lastIndex) {
+                                Spacer(modifier = Modifier.height(2.dp))
+                            }
+                        }
+                    }
+                }
+            }
 
             // Chart 2: Category Donut Chart
             CategoryDonutChart(

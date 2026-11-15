@@ -45,6 +45,7 @@ fun DashboardScreen(
     val transactions by viewModel.allTransactions.collectAsState()
     val cards by viewModel.allCards.collectAsState()
     val totalAccountsBalance by viewModel.totalAccountsBalance.collectAsState()
+    val bankSummaries by viewModel.bankSummaries.collectAsState()
 
     var editingCardForBalance by remember { mutableStateOf<BankCard?>(null) }
 
@@ -283,7 +284,70 @@ fun DashboardScreen(
             }
         }
 
-        // 3. Bank Cards Carousel Header
+        // 3. Per-Bank Balance Summary ("به تفکیک نام بانک")
+        if (bankSummaries.isNotEmpty()) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "مانده و گردش به تفکیک نام بانک",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                    )
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.testTag("dashboard_bank_summaries_row")
+                    ) {
+                        items(bankSummaries, key = { it.bankName }) { summary ->
+                            Card(
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                                ),
+                                modifier = Modifier
+                                    .widthIn(min = 170.dp)
+                                    .clickable {
+                                        viewModel.selectedCardFilter.value = null
+                                        viewModel.selectedBankFilter.value = summary.bankName
+                                        onNavigateToTab(1)
+                                    }
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.AccountBalance,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = summary.bankName,
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    Text(
+                                        text = "${NumberFormatUtils.formatWithCommas(summary.totalBalance)} تومان",
+                                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold)
+                                    )
+                                    Text(
+                                        text = "${NumberFormatUtils.toPersianDigits(summary.accountCount.toString())} حساب | ${NumberFormatUtils.toPersianDigits(summary.transactionCount.toString())} تراکنش",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. Bank Cards Carousel Header
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -322,6 +386,7 @@ fun DashboardScreen(
                         BankCardItem(
                             card = card,
                             onClick = {
+                                viewModel.selectedBankFilter.value = null
                                 viewModel.selectedCardFilter.value = card.cardNumber
                                 onNavigateToTab(1) // Tab 1 = Transactions
                             },
@@ -337,7 +402,7 @@ fun DashboardScreen(
             }
         }
 
-        // 4. Recent Transactions Header
+        // 5. Recent Transactions Header
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -348,7 +413,11 @@ fun DashboardScreen(
                     text = "آخرین تراکنش‌های ثبت شده",
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                 )
-                TextButton(onClick = { onNavigateToTab(1) }) {
+                TextButton(onClick = {
+                    viewModel.selectedBankFilter.value = null
+                    viewModel.selectedCardFilter.value = null
+                    onNavigateToTab(1)
+                }) {
                     Text("مشاهده همه (${NumberFormatUtils.toPersianDigits(transactions.size.toString())})")
                     Spacer(modifier = Modifier.width(2.dp))
                     Icon(Icons.Default.ChevronLeft, contentDescription = null, modifier = Modifier.size(18.dp))

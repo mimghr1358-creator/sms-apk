@@ -3,10 +3,11 @@ package com.example.ui.components
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -19,12 +20,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.example.data.model.Transaction
 import com.example.ui.theme.ColorExpense
 import com.example.ui.theme.ColorIncome
+import com.example.util.JalaliCalendar
 import com.example.util.NumberFormatUtils
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -36,11 +39,23 @@ fun TransactionDetailDialog(
     onDelete: (Long) -> Unit
 ) {
     val context = LocalContext.current
+    var bankName by remember { mutableStateOf(transaction.bankName) }
+    var cardNumber by remember { mutableStateOf(transaction.cardNumber) }
+    var isDeposit by remember { mutableStateOf(transaction.isDeposit) }
+    var amountText by remember { mutableStateOf(transaction.amount.toString()) }
+    var balanceText by remember { mutableStateOf(transaction.balance?.toString() ?: "") }
+    var shamsiDate by remember { mutableStateOf(transaction.shamsiDate) }
+    var timeString by remember { mutableStateOf(transaction.timeString) }
     var selectedCategory by remember { mutableStateOf(transaction.category) }
     var description by remember { mutableStateOf(transaction.description) }
     var showCategoryDropdown by remember { mutableStateOf(false) }
+    var dateError by remember { mutableStateOf<String?>(null) }
 
     val categories = listOf("خرید", "انتقال", "درآمد", "هزینه", "سایر")
+    val popularBanks = listOf(
+        "بانک مهر", "بانک ملت", "بانک رفاه", "بانک ملی",
+        "بلوبانک", "بانک سامان", "بانک پاسارگاد", "بانک تجارت"
+    )
 
     Dialog(onDismissRequest = onDismiss) {
         Card(
@@ -48,12 +63,14 @@ fun TransactionDetailDialog(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 16.dp)
+                .padding(vertical = 12.dp)
+                .testTag("transaction_detail_dialog")
         ) {
             Column(
                 modifier = Modifier
                     .padding(20.dp)
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 // Header
                 Row(
@@ -62,7 +79,7 @@ fun TransactionDetailDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "جزئیات تراکنش بانکی",
+                        text = "مشاهده و اصلاح تراکنش",
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                     )
                     IconButton(onClick = onDismiss) {
@@ -70,35 +87,35 @@ fun TransactionDetailDialog(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // Amount banner
+                // Amount banner preview
+                val previewAmount = NumberFormatUtils.extractCleanNumber(amountText) ?: transaction.amount
+                val previewBalance = NumberFormatUtils.extractCleanNumber(balanceText)
                 Surface(
-                    color = if (transaction.isDeposit) ColorIncome.copy(alpha = 0.12f) else ColorExpense.copy(alpha = 0.12f),
+                    color = if (isDeposit) ColorIncome.copy(alpha = 0.12f) else ColorExpense.copy(alpha = 0.12f),
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier.padding(16.dp),
+                        modifier = Modifier.padding(14.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = if (transaction.isDeposit) "واریز به حساب (درآمد)" else "برداشت از حساب (هزینه)",
+                            text = if (isDeposit) "واریز به حساب (+)" else "برداشت از حساب (-)",
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (transaction.isDeposit) ColorIncome else ColorExpense
+                            color = if (isDeposit) ColorIncome else ColorExpense
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "${if (transaction.isDeposit) "+" else "-"}${NumberFormatUtils.formatWithCommas(transaction.amount)} تومان",
+                            text = "${if (isDeposit) "+" else "-"}${NumberFormatUtils.formatWithCommas(previewAmount)} تومان",
                             style = MaterialTheme.typography.headlineSmall.copy(
                                 fontWeight = FontWeight.Bold,
-                                color = if (transaction.isDeposit) ColorIncome else ColorExpense
+                                color = if (isDeposit) ColorIncome else ColorExpense
                             )
                         )
-                        if (transaction.balance != null) {
+                        if (previewBalance != null) {
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "مانده موجودی: ${NumberFormatUtils.formatWithCommas(transaction.balance)} تومان",
+                                text = "مانده حساب: ${NumberFormatUtils.formatWithCommas(previewBalance)} تومان",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -106,36 +123,121 @@ fun TransactionDetailDialog(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // Bank & Card Info
+                // Type Toggle
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    InfoTile(label = "بانک", value = transaction.bankName)
-                    InfoTile(label = "کارت / حساب", value = NumberFormatUtils.toPersianDigits(transaction.cardNumber))
+                    FilterChip(
+                        selected = !isDeposit,
+                        onClick = { isDeposit = false },
+                        label = { Text("برداشت (-)", fontWeight = FontWeight.Bold) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = ColorExpense.copy(alpha = 0.15f),
+                            selectedLabelColor = ColorExpense
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilterChip(
+                        selected = isDeposit,
+                        onClick = { isDeposit = true },
+                        label = { Text("واریز (+)", fontWeight = FontWeight.Bold) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = ColorIncome.copy(alpha = 0.15f),
+                            selectedLabelColor = ColorIncome
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                // Bank Name + Quick Chips
+                OutlinedTextField(
+                    value = bankName,
+                    onValueChange = { bankName = it },
+                    label = { Text("نام بانک") },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("edit_tx_bank_input")
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    popularBanks.forEach { bank ->
+                        FilterChip(
+                            selected = bankName == bank,
+                            onClick = { bankName = bank },
+                            label = { Text(bank, fontSize = 11.sp) }
+                        )
+                    }
+                }
 
-                // Date & Time
+                // Account / Card Number
+                OutlinedTextField(
+                    value = cardNumber,
+                    onValueChange = { cardNumber = it },
+                    label = { Text("شماره حساب / کارت") },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("edit_tx_card_input")
+                )
+
+                // Amount & Balance
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    InfoTile(label = "تاریخ شمسی", value = NumberFormatUtils.toPersianDigits(transaction.shamsiDate))
-                    InfoTile(label = "ساعت", value = NumberFormatUtils.toPersianDigits(transaction.timeString))
+                    OutlinedTextField(
+                        value = amountText,
+                        onValueChange = { amountText = it },
+                        label = { Text("مبلغ (تومان)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f).testTag("edit_tx_amount_input")
+                    )
+                    OutlinedTextField(
+                        value = balanceText,
+                        onValueChange = { balanceText = it },
+                        label = { Text("مانده (تومان)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f).testTag("edit_tx_balance_input")
+                    )
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                // Editable Shamsi Date & Time
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = shamsiDate,
+                        onValueChange = {
+                            shamsiDate = it
+                            dateError = null
+                        },
+                        label = { Text("تاریخ شمسی (۱۴۰۵/۰۸/۲۴)") },
+                        isError = dateError != null,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1.3f).testTag("edit_tx_date_input")
+                    )
+                    OutlinedTextField(
+                        value = timeString,
+                        onValueChange = { timeString = it },
+                        label = { Text("ساعت (۱۷:۳۸)") },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(0.9f).testTag("edit_tx_time_input")
+                    )
+                }
+                if (dateError != null) {
+                    Text(
+                        text = dateError!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
 
                 // Category selector
-                Text(
-                    text = "دسته‌بندی تراکنش:",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
-                )
-                Spacer(modifier = Modifier.height(6.dp))
                 ExposedDropdownMenuBox(
                     expanded = showCategoryDropdown,
                     onExpandedChange = { showCategoryDropdown = !showCategoryDropdown }
@@ -144,6 +246,7 @@ fun TransactionDetailDialog(
                         value = selectedCategory,
                         onValueChange = {},
                         readOnly = true,
+                        label = { Text("دسته‌بندی") },
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = showCategoryDropdown) },
                         modifier = Modifier
                             .fillMaxWidth()
@@ -166,8 +269,6 @@ fun TransactionDetailDialog(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
-
                 // Description Input
                 OutlinedTextField(
                     value = description,
@@ -177,15 +278,12 @@ fun TransactionDetailDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                Spacer(modifier = Modifier.height(16.dp))
-
                 // Raw SMS view
                 if (transaction.rawSms.isNotBlank()) {
                     Text(
                         text = "متن اصلی پیامک بانکی:",
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceVariant,
                         shape = RoundedCornerShape(12.dp),
@@ -197,7 +295,6 @@ fun TransactionDetailDialog(
                                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 16.sp),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            Spacer(modifier = Modifier.height(6.dp))
                             TextButton(
                                 onClick = {
                                     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -213,7 +310,7 @@ fun TransactionDetailDialog(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(6.dp))
 
                 // Actions: Delete & Save
                 Row(
@@ -236,36 +333,45 @@ fun TransactionDetailDialog(
 
                     Button(
                         onClick = {
+                            val normalizedDate = JalaliCalendar.normalizeShamsiDate(shamsiDate)
+                            val updatedTimestamp = if (normalizedDate != null) {
+                                JalaliCalendar.parseShamsiToTimestamp(normalizedDate, timeString)
+                            } else null
+
+                            if (normalizedDate == null || updatedTimestamp == null) {
+                                dateError = "تاریخ باید به فرمت ۱۴۰۵/۰۸/۲۴ وارد شود"
+                                return@Button
+                            }
+
+                            val finalAmount = NumberFormatUtils.extractCleanNumber(amountText) ?: transaction.amount
+                            val finalBalance = NumberFormatUtils.extractCleanNumber(balanceText)
+                            val finalBank = bankName.trim().ifBlank { transaction.bankName }
+                            val finalCard = NumberFormatUtils.toEnglishDigits(cardNumber).trim().ifBlank { transaction.cardNumber }
+                            val finalTime = NumberFormatUtils.toEnglishDigits(timeString).trim().ifBlank { transaction.timeString }
+
                             onSaveUpdate(
                                 transaction.copy(
+                                    bankName = finalBank,
+                                    cardNumber = finalCard,
+                                    type = if (isDeposit) "DEPOSIT" else "WITHDRAWAL",
+                                    amount = finalAmount,
+                                    balance = finalBalance,
+                                    shamsiDate = normalizedDate,
+                                    timeString = finalTime,
+                                    timestamp = updatedTimestamp,
                                     category = selectedCategory,
-                                    description = description
+                                    description = description.trim()
                                 )
                             )
                             onDismiss()
                         },
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1.5f).testTag("save_transaction_button")
+                        modifier = Modifier.weight(1.6f).testTag("save_transaction_button")
                     ) {
-                        Text("ذخیره تغییرات")
+                        Text("ذخیره اصلاحات", fontWeight = FontWeight.Bold)
                     }
                 }
             }
         }
-    }
-}
-
-@Composable
-fun InfoTile(label: String, value: String) {
-    Column {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
-        )
     }
 }
