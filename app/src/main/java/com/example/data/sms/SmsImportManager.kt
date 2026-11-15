@@ -1,0 +1,327 @@
+package com.example.data.sms
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.provider.Telephony
+import androidx.core.content.ContextCompat
+import com.example.data.db.AppDatabase
+import com.example.data.model.BankCard
+import com.example.data.model.ParsedSmsResult
+import com.example.data.model.Transaction
+import com.example.data.parser.BankSmsParser
+import com.example.util.NumberFormatUtils
+
+data class SmsSyncSummary(
+    val scannedCount: Int,
+    val importedCount: Int,
+    val skippedDuplicatesCount: Int
+)
+
+object SmsImportManager {
+
+    private const val PREFS_NAME = "bank_sms_prefs"
+    private const val KEY_AUTO_IMPORT_ENABLED = "auto_import_sms_enabled"
+
+    fun hasReceiveSmsPermission(context: Context): Boolean {
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECEIVE_SMS
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun hasReadSmsPermission(context: Context): Boolean {
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_SMS
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun hasAllSmsPermissions(context: Context): Boolean {
+        return hasReceiveSmsPermission(context) && hasReadSmsPermission(context)
+    }
+
+    fun isAutoImportEnabled(context: Context): Boolean {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getBoolean(KEY_AUTO_IMPORT_ENABLED, true)
+    }
+
+    fun setAutoImportEnabled(context: Context, enabled: Boolean) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putBoolean(KEY_AUTO_IMPORT_ENABLED, enabled).apply()
+    }
+
+    /**
+     * Filters out OTP codes, login verification messages, and random non-bank SMS.
+     */
+    fun isBankTransactionSms(
+        rawSms: String,
+        senderAddress: String?,
+        parsed: ParsedSmsResult
+    ): Boolean {
+        if (!parsed.isValid || parsed.amountTomans <= 0L) return false
+
+        val normalized = NumberFormatUtils.toEnglishDigits(rawSms)
+        val hasBalanceOrAmountIndicator =
+            normalized.contains("مانده") ||
+                normalized.contains("موجودی") ||
+                normalized.contains("موجودى") ||
+                normalized.contains("واریز") ||
+                normalized.contains("برداشت") ||
+                normalized.contains("پایا") ||
+                normalized.contains("ساتنا") ||
+                normalized.contains("خرید") ||
+                normalized.contains(Regex("(?<![/\\d:])(?:\\d{1,3}(?:,\\d{3})+|\\d{4,})[+\\-]"))
+
+        // Reject OTP / verification messages unless they clearly contain a balance/transaction
+        val otpKeywords = listOf(
+            "کد تایید", "کد ورود", "رمز پویا", "رمز دوم", "رمز یکبار",
+            "otp", "verification code", "passcode", "auth code"
+        )
+        val looksLikeOtp = otpKeywords.any { normalized.contains(it, ignoreCase = true) }
+        if (looksLikeOtp && !normalized.contains("مانده") && !normalized.contains("موجودی")) {
+            return false
+        }
+
+        // Accept if matched a learned template or recognized bank with transaction indicator
+        if (parsed.matchedTemplateTitle != null) return true
+        if (parsed.bankName != "نامشخص" && hasBalanceOrAmountIndicator) return true
+
+        val hasExplicitBalance = parsed.balanceTomans != null &&
+            (normalized.contains("مانده") || normalized.contains("موجودی") || normalized.contains("موجودى"))
+        val hasSignedAmount = normalized.contains(Regex("(?<![/\\d:])(?:\\d{1,3}(?:,\\d{3})+|\\d{4,})[+\\-]"))
+        if (hasExplicitBalance && (hasSignedAmount || normalized.contains("واریز") || normalized.contains("برداشت") || normalized.contains("حساب") || normalized.contains("کارت"))) {
+            return true
+        }
+
+        val sender = senderAddress.orEmpty().lowercase()
+        val bankSenderHints = listOf(
+            "bank", "mellat", "melli", "refah", "mehr", "saman", "pasargad",
+            "tejarat", "saderat", "sepah", "keshavarzi", "blu", "resalat", "maskan"
+        )
+        if (bankSenderHints.any { sender.contains(it) } && hasBalanceOrAmountIndicator) {
+            return true
+        }
+
+        return false
+    }
+
+    fun isDuplicateTransaction(existingList: List<Transaction>, candidate: ParsedSmsResult): Boolean {
+        val cleanRaw = NumberFormatUtils.toEnglishDigits(candidate.rawSms).trim()
+        val cleanCard = NumberFormatUtils.toEnglishDigits(candidate.cardNumber).trim()
+
+        return existingList.any { existing ->
+            val existingRaw = NumberFormatUtils.toEnglishDigits(existing.rawSms).trim()
+            if (cleanRaw.isNotBlank() && existingRaw == cleanRaw) {
+                return@any true
+            }
+
+            val sameCoreFields = existing.bankName == candidate.bankName &&
+                NumberFormatUtils.toEnglishDigits(existing.cardNumber).trim() == cleanCard &&
+                existing.type == candidate.type &&
+                existing.amount == candidate.amountTomans &&
+                existing.shamsiDate == candidate.shamsiDate &&
+                existing.timeString == candidate.timeString
+
+            if (!sameCoreFields) return@any false
+
+            candidate.balanceTomans == null || existing.balance == null || existing.balance == candidate.balanceTomans
+        }
+    }
+
+    suspend fun processIncomingSms(
+        context: Context,
+        senderAddress: String?,
+        body: String,
+        receivedAtMillis: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (body.isBlank() || !isAutoImportEnabled(context)) return false
+
+        val db = AppDatabase.getInstance(context.applicationContext)
+        val rules = db.categoryRuleDao().getAllRulesSync()
+        val templates = db.bankSmsTemplateDao().getAllTemplatesSync()
+
+        val parsed = BankSmsParser.parse(body, rules, templates, fallbackTimestampMillis = receivedAtMillis)
+        if (!isBankTransactionSms(body, senderAddress, parsed)) {
+            return false
+        }
+
+        val existingTransactions = db.transactionDao().getAllTransactionsSync()
+        if (isDuplicateTransaction(existingTransactions, parsed)) {
+            return false
+        }
+
+        val effectiveTimestamp = if (parsed.timestamp > 0L) parsed.timestamp else receivedAtMillis
+        val tx = Transaction(
+            bankName = parsed.bankName,
+            cardNumber = parsed.cardNumber,
+            type = parsed.type,
+            amount = parsed.amountTomans,
+            balance = parsed.balanceTomans,
+            category = parsed.category,
+            description = parsed.description,
+            timestamp = effectiveTimestamp,
+            shamsiDate = parsed.shamsiDate,
+            timeString = parsed.timeString,
+            rawSms = body.trim()
+        )
+        db.transactionDao().insert(tx)
+        syncCardBalanceSafely(db, tx.bankName, tx.cardNumber, tx.balance, tx.timestamp)
+        return true
+    }
+
+    suspend fun syncRecentInboxSms(
+        context: Context,
+        sinceDays: Int = 7
+    ): SmsSyncSummary {
+        if (!hasReadSmsPermission(context)) {
+            return SmsSyncSummary(0, 0, 0)
+        }
+
+        val db = AppDatabase.getInstance(context.applicationContext)
+        val rules = db.categoryRuleDao().getAllRulesSync()
+        val templates = db.bankSmsTemplateDao().getAllTemplatesSync()
+        val existingTransactions = db.transactionDao().getAllTransactionsSync().toMutableList()
+
+        val cutoffMillis = if (sinceDays > 0) {
+            System.currentTimeMillis() - (sinceDays.toLong() * 24L * 60L * 60L * 1000L)
+        } else {
+            0L
+        }
+
+        val selection = if (cutoffMillis > 0L) "${Telephony.Sms.DATE} >= ?" else null
+        val selectionArgs = if (cutoffMillis > 0L) arrayOf(cutoffMillis.toString()) else null
+
+        var scanned = 0
+        var skippedDuplicates = 0
+        val newTransactions = mutableListOf<Transaction>()
+
+        val projection = arrayOf(
+            Telephony.Sms.ADDRESS,
+            Telephony.Sms.BODY,
+            Telephony.Sms.DATE
+        )
+
+        context.contentResolver.query(
+            Telephony.Sms.Inbox.CONTENT_URI,
+            projection,
+            selection,
+            selectionArgs,
+            "${Telephony.Sms.DATE} ASC"
+        )?.use { cursor ->
+            val addressIdx = cursor.getColumnIndex(Telephony.Sms.ADDRESS)
+            val bodyIdx = cursor.getColumnIndex(Telephony.Sms.BODY)
+            val dateIdx = cursor.getColumnIndex(Telephony.Sms.DATE)
+
+            while (cursor.moveToNext()) {
+                val sender = if (addressIdx >= 0) cursor.getString(addressIdx) else null
+                val body = if (bodyIdx >= 0) cursor.getString(bodyIdx) ?: "" else ""
+                val msgDate = if (dateIdx >= 0) cursor.getLong(dateIdx) else System.currentTimeMillis()
+                if (body.isBlank()) continue
+
+                scanned++
+                val parsed = BankSmsParser.parse(body, rules, templates, fallbackTimestampMillis = msgDate)
+                if (!isBankTransactionSms(body, sender, parsed)) {
+                    continue
+                }
+
+                if (isDuplicateTransaction(existingTransactions, parsed)) {
+                    skippedDuplicates++
+                    continue
+                }
+
+                val effectiveTimestamp = if (parsed.timestamp > 0L) parsed.timestamp else msgDate
+                val tx = Transaction(
+                    bankName = parsed.bankName,
+                    cardNumber = parsed.cardNumber,
+                    type = parsed.type,
+                    amount = parsed.amountTomans,
+                    balance = parsed.balanceTomans,
+                    category = parsed.category,
+                    description = parsed.description,
+                    timestamp = effectiveTimestamp,
+                    shamsiDate = parsed.shamsiDate,
+                    timeString = parsed.timeString,
+                    rawSms = body.trim()
+                )
+                newTransactions.add(tx)
+                existingTransactions.add(tx)
+            }
+        }
+
+        if (newTransactions.isNotEmpty()) {
+            val sortedBatch = newTransactions.sortedBy { it.timestamp }
+            db.transactionDao().insertAll(sortedBatch)
+            sortedBatch.forEach { tx ->
+                syncCardBalanceSafely(db, tx.bankName, tx.cardNumber, tx.balance, tx.timestamp)
+            }
+        }
+
+        return SmsSyncSummary(
+            scannedCount = scanned,
+            importedCount = newTransactions.size,
+            skippedDuplicatesCount = skippedDuplicates
+        )
+    }
+
+    suspend fun syncCardBalanceSafely(
+        db: AppDatabase,
+        bankName: String,
+        cardNumber: String,
+        balanceTomans: Long?,
+        txTimestamp: Long
+    ) {
+        val cleanCard = NumberFormatUtils.toEnglishDigits(cardNumber).trim()
+        if (cleanCard.isBlank() || cleanCard == "----" || cleanCard == "کارت اصلی") return
+
+        val cardDao = db.bankCardDao()
+        val allExisting = cardDao.getAllCardsSync()
+        val existing = allExisting.find { it.cardNumber == cleanCard }
+            ?: allExisting.find {
+                it.bankName == bankName &&
+                    it.cardNumber.length == 4 &&
+                    cleanCard.length > 4 &&
+                    cleanCard.endsWith(it.cardNumber)
+            }
+
+        val latestForCard = db.transactionDao().getLatestTransactionByCardSync(cleanCard)
+        val shouldUpdateBalance = balanceTomans != null &&
+            (latestForCard == null || txTimestamp >= latestForCard.timestamp)
+
+        if (existing != null) {
+            cardDao.update(
+                existing.copy(
+                    bankName = if (bankName != "نامشخص") bankName else existing.bankName,
+                    cardNumber = cleanCard,
+                    currentBalance = if (shouldUpdateBalance) balanceTomans!! else existing.currentBalance
+                )
+            )
+        } else {
+            cardDao.insert(
+                BankCard(
+                    bankName = bankName,
+                    cardNumber = cleanCard,
+                    cardTitle = "حساب $bankName",
+                    colorHex = colorHexForBank(bankName),
+                    currentBalance = balanceTomans ?: 0L
+                )
+            )
+        }
+    }
+
+    fun colorHexForBank(bankName: String): String {
+        return when {
+            bankName.contains("مهر") -> "#047857"
+            bankName.contains("ملت") -> "#991B1B"
+            bankName.contains("رفاه") -> "#1E3A8A"
+            bankName.contains("ملی") -> "#0F766E"
+            bankName.contains("بلو") -> "#2563EB"
+            bankName.contains("سامان") -> "#1E40AF"
+            bankName.contains("پاسارگاد") -> "#D97706"
+            bankName.contains("تجارت") -> "#047857"
+            bankName.contains("صادرات") -> "#4338CA"
+            bankName.contains("سپه") -> "#B45309"
+            else -> "#334155"
+        }
+    }
+}

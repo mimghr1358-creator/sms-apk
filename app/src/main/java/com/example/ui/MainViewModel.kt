@@ -10,6 +10,7 @@ import com.example.data.model.*
 import com.example.data.parser.BankSmsParser
 import com.example.data.parser.BankSmsSample
 import com.example.data.parser.SampleBankMessages
+import com.example.data.sms.SmsImportManager
 import com.example.util.JalaliCalendar
 import com.example.util.NumberFormatUtils
 import kotlinx.coroutines.Dispatchers
@@ -51,6 +52,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val smsInput = MutableStateFlow("")
     val isBulkMode = MutableStateFlow(false)
     val parsedResults = MutableStateFlow<List<ParsedSmsResult>>(emptyList())
+
+    // Automatic SMS capture & Inbox sync states
+    val isAutoSmsEnabled = MutableStateFlow(SmsImportManager.isAutoImportEnabled(application))
+    val hasSmsPermissions = MutableStateFlow(SmsImportManager.hasAllSmsPermissions(application))
+    val isSyncingSms = MutableStateFlow(false)
+    val lastSyncedCountText = MutableStateFlow<String?>(null)
 
     // Snack / Toast message event
     private val _userMessage = MutableSharedFlow<String>()
@@ -212,7 +219,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             transactionDao.insert(transaction)
 
             // Update or create card with current balance
-            syncCardBalance(result.bankName, result.cardNumber, result.balanceTomans)
+            syncCardBalance(result.bankName, result.cardNumber, result.balanceTomans, result.timestamp)
 
             if (saveAsTemplate && result.rawSms.isNotBlank()) {
                 val existingTemplate = templateDao.getTemplateByBank(result.bankName)
@@ -298,7 +305,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             transactionDao.insert(transaction)
 
             // Update or create card with current balance
-            syncCardBalance(result.bankName, result.cardNumber, result.balanceTomans)
+            syncCardBalance(result.bankName, result.cardNumber, result.balanceTomans, result.timestamp)
 
             _userMessage.emit("تراکنش و مانده حساب با موفقیت ثبت شد")
             smsInput.value = ""
@@ -331,9 +338,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             transactionDao.insertAll(transactions)
 
-            // Update card balances and cards
-            validItems.forEach { res ->
-                syncCardBalance(res.bankName, res.cardNumber, res.balanceTomans)
+            // Update card balances and cards chronologically
+            validItems.sortedBy { it.timestamp }.forEach { res ->
+                syncCardBalance(res.bankName, res.cardNumber, res.balanceTomans, res.timestamp)
             }
 
             _userMessage.emit("${transactions.size} تراکنش و مانده‌های حساب ثبت شدند")
@@ -353,58 +360,65 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun syncCardBalance(bankName: String, cardNumber: String, balanceTomans: Long?) {
-        val cleanCard = NumberFormatUtils.toEnglishDigits(cardNumber).trim()
-        if (cleanCard.isBlank() || cleanCard == "----" || cleanCard == "کارت اصلی") return
+    fun refreshSmsStatus(context: Context) {
+        hasSmsPermissions.value = SmsImportManager.hasAllSmsPermissions(context)
+        isAutoSmsEnabled.value = SmsImportManager.isAutoImportEnabled(context)
+    }
 
-        val allExisting = cardDao.getAllCardsSync()
-        val existing = allExisting.find { it.cardNumber == cleanCard }
-            ?: allExisting.find {
-                it.bankName == bankName &&
-                    it.cardNumber.length == 4 &&
-                    cleanCard.length > 4 &&
-                    cleanCard.endsWith(it.cardNumber)
-            }
-
-        if (existing != null) {
-            cardDao.update(
-                existing.copy(
-                    bankName = if (bankName != "نامشخص") bankName else existing.bankName,
-                    cardNumber = cleanCard,
-                    currentBalance = balanceTomans ?: existing.currentBalance
-                )
-            )
-        } else {
-            val colorHex = when {
-                bankName.contains("مهر") -> "#047857"
-                bankName.contains("ملت") -> "#991B1B"
-                bankName.contains("رفاه") -> "#1E3A8A"
-                bankName.contains("ملی") -> "#0F766E"
-                bankName.contains("بلو") -> "#2563EB"
-                bankName.contains("سامان") -> "#1E40AF"
-                bankName.contains("پاسارگاد") -> "#D97706"
-                bankName.contains("تجارت") -> "#047857"
-                bankName.contains("صادرات") -> "#4338CA"
-                bankName.contains("سپه") -> "#B45309"
-                else -> "#334155"
-            }
-            cardDao.insert(
-                BankCard(
-                    bankName = bankName,
-                    cardNumber = cleanCard,
-                    cardTitle = "حساب $bankName",
-                    colorHex = colorHex,
-                    currentBalance = balanceTomans ?: 0L
-                )
+    fun setAutoSmsEnabled(context: Context, enabled: Boolean) {
+        SmsImportManager.setAutoImportEnabled(context, enabled)
+        isAutoSmsEnabled.value = enabled
+        viewModelScope.launch {
+            _userMessage.emit(
+                if (enabled) "دریافت خودکار پیامک‌های بانکی فعال شد"
+                else "دریافت خودکار پیامک‌های بانکی متوقف شد"
             )
         }
+    }
+
+    fun syncInboxBankSms(context: Context, sinceDays: Int = 7, silent: Boolean = false) {
+        if (isSyncingSms.value) return
+        if (!SmsImportManager.hasReadSmsPermission(context)) {
+            hasSmsPermissions.value = false
+            if (!silent) {
+                viewModelScope.launch {
+                    _userMessage.emit("برای خواندن پیامک‌های جدید، ابتدا مجوز دسترسی به پیامک را تایید کنید")
+                }
+            }
+            return
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            isSyncingSms.value = true
+            try {
+                val summary = SmsImportManager.syncRecentInboxSms(context, sinceDays)
+                hasSmsPermissions.value = SmsImportManager.hasAllSmsPermissions(context)
+                if (summary.importedCount > 0) {
+                    val countFa = NumberFormatUtils.toPersianDigits(summary.importedCount.toString())
+                    lastSyncedCountText.value = "$countFa پیامک بانکی جدید ثبت شد"
+                    _userMessage.emit("$countFa پیامک بانکی جدید به صورت خودکار شناسایی و ثبت شد")
+                } else if (!silent) {
+                    _userMessage.emit("پیامک بانکی جدیدی در این بازه یافت نشد")
+                }
+            } catch (e: Exception) {
+                if (!silent) {
+                    _userMessage.emit("خطا در خواندن صندوق پیامک: ${e.localizedMessage ?: ""}")
+                }
+            } finally {
+                isSyncingSms.value = false
+            }
+        }
+    }
+
+    private suspend fun syncCardBalance(bankName: String, cardNumber: String, balanceTomans: Long?, txTimestamp: Long = System.currentTimeMillis()) {
+        SmsImportManager.syncCardBalanceSafely(db, bankName, cardNumber, balanceTomans, txTimestamp)
     }
 
     fun updateTransaction(transaction: Transaction) {
         viewModelScope.launch(Dispatchers.IO) {
             transactionDao.update(transaction)
             if (transaction.balance != null) {
-                syncCardBalance(transaction.bankName, transaction.cardNumber, transaction.balance)
+                syncCardBalance(transaction.bankName, transaction.cardNumber, transaction.balance, transaction.timestamp)
             }
             _userMessage.emit("اصلاحات تراکنش با موفقیت ذخیره شد")
         }

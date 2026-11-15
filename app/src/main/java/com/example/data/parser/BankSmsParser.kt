@@ -36,7 +36,8 @@ object BankSmsParser {
     fun parse(
         smsText: String,
         customRules: List<CategoryRule> = emptyList(),
-        templates: List<BankSmsTemplate> = emptyList()
+        templates: List<BankSmsTemplate> = emptyList(),
+        fallbackTimestampMillis: Long = System.currentTimeMillis()
     ): ParsedSmsResult {
         if (smsText.isBlank()) {
             return ParsedSmsResult(
@@ -107,7 +108,7 @@ object BankSmsParser {
         }
 
         // 6. Detect Date and Time (supports YYYY/M/D, YY/MM/DD, and MM/DD)
-        val (shamsiDate, timeString, timestamp) = detectDateTime(normalized)
+        val (shamsiDate, timeString, timestamp) = detectDateTime(normalized, fallbackTimestampMillis)
 
         // 7. Detect Category
         val detectedCategory = detectCategory(normalized, isDeposit, customRules)
@@ -441,7 +442,10 @@ object BankSmsParser {
         return null
     }
 
-    private fun detectDateTime(text: String): Triple<String, String, Long> {
+    private fun detectDateTime(
+        text: String,
+        fallbackTimestampMillis: Long = System.currentTimeMillis()
+    ): Triple<String, String, Long> {
         // Priority 1: Full 4-digit Shamsi year (1405/8/24, 1403/08/21, 1405-8-23)
         val fullDatePattern = Regex("(1[34]\\d{2})[/-](1[0-2]|0?[1-9])[/-](3[01]|[12]\\d|0?[1-9])(?![\\d])")
         // Priority 2: 2-digit Shamsi year (05/08/20)
@@ -456,10 +460,10 @@ object BankSmsParser {
         val monthDayMatch = if (fullMatch == null && shortMatch == null) monthDayPattern.find(text) else null
         val timeMatch = timePattern.find(text)
 
-        val nowJalali = JalaliCalendar.now()
-        var shamsiDate = nowJalali.format()
-        var timeString = JalaliCalendar.formatTime(System.currentTimeMillis())
-        var timestamp = System.currentTimeMillis()
+        val fallbackJalali = JalaliCalendar.fromTimestamp(fallbackTimestampMillis)
+        var shamsiDate = fallbackJalali.format()
+        var timeString = JalaliCalendar.formatTime(fallbackTimestampMillis)
+        var timestamp = fallbackTimestampMillis
 
         val year: Int?
         val month: Int?
@@ -478,7 +482,7 @@ object BankSmsParser {
                 day = shortMatch.groupValues[3].toInt()
             }
             monthDayMatch != null -> {
-                year = nowJalali.year
+                year = fallbackJalali.year
                 month = monthDayMatch.groupValues[1].toInt()
                 day = monthDayMatch.groupValues[2].toInt()
             }
@@ -504,7 +508,7 @@ object BankSmsParser {
                 val baseTime = JalaliCalendar.toTimestamp(year, month, day)
                 timestamp = baseTime + (hour * 3600000L) + (minute * 60000L)
             } catch (e: Exception) {
-                timestamp = System.currentTimeMillis()
+                timestamp = fallbackTimestampMillis
             }
         } else if (timeMatch != null) {
             timeString = String.format(

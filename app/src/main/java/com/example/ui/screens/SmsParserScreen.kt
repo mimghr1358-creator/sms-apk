@@ -30,12 +30,17 @@ import com.example.util.NumberFormatUtils
 @Composable
 fun SmsParserScreen(
     viewModel: MainViewModel,
+    onRequestSmsPermissions: () -> Unit = {},
+    onOpenAppSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val smsInput by viewModel.smsInput.collectAsState()
     val isBulkMode by viewModel.isBulkMode.collectAsState()
     val parsedResults by viewModel.parsedResults.collectAsState()
+    val hasSmsPermissions by viewModel.hasSmsPermissions.collectAsState()
+    val isAutoSmsEnabled by viewModel.isAutoSmsEnabled.collectAsState()
+    val isSyncingSms by viewModel.isSyncingSms.collectAsState()
 
     var selectedResultForConfirm by remember { mutableStateOf<ParsedSmsResult?>(null) }
 
@@ -58,13 +63,13 @@ fun SmsParserScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "تحلیل و ثبت هوشمند پیامک بانکی",
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                     )
                     Text(
-                        text = "پیامک بانک را کپی و اینجا پیست کنید تا خودکار اعمال شود",
+                        text = "دریافت خودکار از گوشی یا جای‌گذاری دستی پیامک",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -83,6 +88,92 @@ fun SmsParserScreen(
                         },
                         modifier = Modifier.testTag("bulk_mode_switch")
                     )
+                }
+            }
+
+            // Automatic SMS Capture & Inbox Sync Card
+            Card(
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                ),
+                modifier = Modifier.fillMaxWidth().testTag("auto_sms_control_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "دریافت خودکار پیامک‌های بانکی جدید",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold)
+                            )
+                            Text(
+                                text = if (!hasSmsPermissions) "نیازمند مجوز دسترسی به پیامک"
+                                else if (isAutoSmsEnabled) "فعال — پیامک‌های جدید خودکار ثبت می‌شوند"
+                                else "غیرفعال شده توسط کاربر",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (!hasSmsPermissions) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = hasSmsPermissions && isAutoSmsEnabled,
+                            onCheckedChange = { checked ->
+                                if (checked && !hasSmsPermissions) {
+                                    onRequestSmsPermissions()
+                                } else {
+                                    viewModel.setAutoSmsEnabled(context, checked)
+                                }
+                            },
+                            modifier = Modifier.testTag("auto_sms_switch")
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (!hasSmsPermissions) {
+                            Button(
+                                onClick = onRequestSmsPermissions,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("دادن مجوز پیامک", fontSize = 12.sp)
+                            }
+                            OutlinedButton(
+                                onClick = onOpenAppSettings,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("تنظیمات دسترسی", fontSize = 12.sp)
+                            }
+                        } else {
+                            FilledTonalButton(
+                                onClick = { viewModel.syncInboxBankSms(context, sinceDays = 7, silent = false) },
+                                enabled = !isSyncingSms,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f).testTag("sync_7_days_button")
+                            ) {
+                                Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(if (isSyncingSms) "در حال دریافت..." else "دریافت ۷ روز اخیر", fontSize = 12.sp)
+                            }
+                            OutlinedButton(
+                                onClick = { viewModel.syncInboxBankSms(context, sinceDays = 30, silent = false) },
+                                enabled = !isSyncingSms,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f).testTag("sync_30_days_button")
+                            ) {
+                                Text("۳۰ روز اخیر", fontSize = 12.sp)
+                            }
+                        }
+                    }
                 }
             }
 

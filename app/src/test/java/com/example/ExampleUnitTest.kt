@@ -256,5 +256,77 @@ class ExampleUnitTest {
         assertNotNull(ts)
         assertTrue(ts!! > 0L)
     }
+
+    @Test
+    fun testAutoSmsFilteringAcceptsBankAndRejectsOtp() {
+        val bankSms = """
+            300361963447
+            1,150,000-
+            1405/8/24-17:38
+            مانده:5,690,168
+        """.trimIndent()
+        val parsedBank = BankSmsParser.parse(bankSms)
+        assertTrue(
+            com.example.data.sms.SmsImportManager.isBankTransactionSms(
+                bankSms,
+                "9830009417",
+                parsedBank
+            )
+        )
+
+        val otpSms = "بانک ملت\nرمز پویا کارت شما: 458129\nمبلغ: 250,000 ریال"
+        val parsedOtp = BankSmsParser.parse(otpSms)
+        assertFalse(
+            com.example.data.sms.SmsImportManager.isBankTransactionSms(
+                otpSms,
+                "MELLAT",
+                parsedOtp
+            )
+        )
+
+        val personalSms = "سلام، مبلغ 50,000 تومان رو فردا برام واریز کن"
+        val parsedPersonal = BankSmsParser.parse(personalSms)
+        assertFalse(
+            com.example.data.sms.SmsImportManager.isBankTransactionSms(
+                personalSms,
+                "+989121234567",
+                parsedPersonal
+            )
+        )
+    }
+
+    @Test
+    fun testDuplicateSmsDetectionAndFallbackTimestamp() {
+        val smsWithoutDate = """
+            بانک ملت
+            واریز14,625
+            حساب1256573706
+            مانده4,071,016
+        """.trimIndent()
+        val customTs = JalaliCalendar.parseShamsiToTimestamp("1405/08/19", "10:15")!!
+        val parsed = BankSmsParser.parse(smsWithoutDate, fallbackTimestampMillis = customTs)
+        assertEquals("1405/08/19", parsed.shamsiDate)
+        assertEquals("10:15", parsed.timeString)
+        assertEquals(customTs, parsed.timestamp)
+
+        val existing = listOf(
+            Transaction(
+                id = 1L,
+                bankName = parsed.bankName,
+                cardNumber = parsed.cardNumber,
+                type = parsed.type,
+                amount = parsed.amountTomans,
+                balance = parsed.balanceTomans,
+                category = parsed.category,
+                description = parsed.description,
+                timestamp = parsed.timestamp,
+                shamsiDate = parsed.shamsiDate,
+                timeString = parsed.timeString,
+                rawSms = smsWithoutDate
+            )
+        )
+        assertTrue(com.example.data.sms.SmsImportManager.isDuplicateTransaction(existing, parsed))
+    }
 }
+
 

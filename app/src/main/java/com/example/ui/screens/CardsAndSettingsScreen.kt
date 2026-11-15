@@ -28,12 +28,17 @@ import com.example.util.NumberFormatUtils
 fun CardsAndSettingsScreen(
     viewModel: MainViewModel,
     onAddCardClick: () -> Unit,
+    onRequestSmsPermissions: () -> Unit = {},
+    onOpenAppSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val cards by viewModel.allCards.collectAsState()
     val rules by viewModel.allRules.collectAsState()
     val templates by viewModel.allTemplates.collectAsState()
+    val hasSmsPermissions by viewModel.hasSmsPermissions.collectAsState()
+    val isAutoSmsEnabled by viewModel.isAutoSmsEnabled.collectAsState()
+    val isSyncingSms by viewModel.isSyncingSms.collectAsState()
 
     var showAddKeywordDialog by remember { mutableStateOf(false) }
     var selectedCategoryForRule by remember { mutableStateOf("خرید") }
@@ -48,6 +53,92 @@ fun CardsAndSettingsScreen(
             .testTag("settings_screen"),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        // Automatic SMS Settings Card
+        item {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                modifier = Modifier.fillMaxWidth().testTag("settings_auto_sms_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "دریافت خودکار پیامک‌های بانکی",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                            )
+                            Text(
+                                text = if (!hasSmsPermissions) "مجوز پیامک هنوز صادر نشده است"
+                                else if (isAutoSmsEnabled) "پیامک‌های جدید به محض دریافت ثبت می‌شوند"
+                                else "دریافت خودکار موقتاً متوقف است",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (!hasSmsPermissions) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = hasSmsPermissions && isAutoSmsEnabled,
+                            onCheckedChange = { checked ->
+                                if (checked && !hasSmsPermissions) {
+                                    onRequestSmsPermissions()
+                                } else {
+                                    viewModel.setAutoSmsEnabled(context, checked)
+                                }
+                            }
+                        )
+                    }
+
+                    Text(
+                        text = "نکته اندروید ۱۳ به بالا: در صورت نصب مستقیم فایل APK، اگر گزینه دسترسی پیامک در تنظیمات قفل بود، در صفحه «اطلاعات برنامه» از منوی سه‌نقطه بالا «اجازه به تنظیمات محدود» را فعال کنید.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (!hasSmsPermissions) {
+                            Button(
+                                onClick = onRequestSmsPermissions,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("درخواست مجوز پیامک", fontSize = 12.sp)
+                            }
+                        } else {
+                            FilledTonalButton(
+                                onClick = { viewModel.syncInboxBankSms(context, sinceDays = 30, silent = false) },
+                                enabled = !isSyncingSms,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(if (isSyncingSms) "در حال بررسی..." else "همگام‌سازی ۳۰ روزه", fontSize = 12.sp)
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = onOpenAppSettings,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("اطلاعات برنامه", fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        }
+
         // Bank Cards Section Header
         item {
             Row(

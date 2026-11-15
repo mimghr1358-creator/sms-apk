@@ -45,6 +45,9 @@ interface TransactionDao {
     @Query("SELECT * FROM transactions WHERE timestamp BETWEEN :startTime AND :endTime ORDER BY timestamp DESC")
     suspend fun getTransactionsByDateRangeSync(startTime: Long, endTime: Long): List<Transaction>
 
+    @Query("SELECT * FROM transactions WHERE cardNumber = :cardNumber ORDER BY timestamp DESC LIMIT 1")
+    suspend fun getLatestTransactionByCardSync(cardNumber: String): Transaction?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(transaction: Transaction): Long
 

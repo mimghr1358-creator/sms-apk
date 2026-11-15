@@ -39,6 +39,8 @@ fun DashboardScreen(
     onNavigateToTab: (Int) -> Unit,
     onSelectTransaction: (Transaction) -> Unit,
     onAddCardClick: () -> Unit,
+    onRequestSmsPermissions: () -> Unit = {},
+    onOpenAppSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -46,6 +48,9 @@ fun DashboardScreen(
     val cards by viewModel.allCards.collectAsState()
     val totalAccountsBalance by viewModel.totalAccountsBalance.collectAsState()
     val bankSummaries by viewModel.bankSummaries.collectAsState()
+    val hasSmsPermissions by viewModel.hasSmsPermissions.collectAsState()
+    val isAutoSmsEnabled by viewModel.isAutoSmsEnabled.collectAsState()
+    val isSyncingSms by viewModel.isSyncingSms.collectAsState()
 
     var editingCardForBalance by remember { mutableStateOf<BankCard?>(null) }
 
@@ -59,6 +64,106 @@ fun DashboardScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        // 0. Auto SMS Status & Activation Banner
+        item {
+            if (!hasSmsPermissions) {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+                    ),
+                    modifier = Modifier.fillMaxWidth().testTag("sms_permission_banner")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MarkEmailUnread,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                            Text(
+                                text = "دریافت خودکار پیامک‌های بانکی غیرفعال است",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                        Text(
+                            text = "برای ورود خودکار پیامک‌های جدید بانک بدون نیاز به کپی کردن، مجوز دریافت و خواندن پیامک را تایید کنید.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = onRequestSmsPermissions,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1.2f).testTag("grant_sms_permission_button")
+                            ) {
+                                Icon(Icons.Default.VerifiedUser, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("فعال‌سازی مجوز پیامک", fontSize = 12.sp)
+                            }
+                            OutlinedButton(
+                                onClick = onOpenAppSettings,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("تنظیمات گوشی", fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+            } else {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                    modifier = Modifier.fillMaxWidth().testTag("auto_sms_active_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = if (isAutoSmsEnabled) Icons.Default.MarkEmailRead else Icons.Default.PauseCircleOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = if (isAutoSmsEnabled) "دریافت خودکار پیامک‌های جدید فعال است"
+                                else "دریافت خودکار پیامک متوقف است",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                        }
+                        TextButton(
+                            onClick = { viewModel.syncInboxBankSms(context, sinceDays = 7, silent = false) },
+                            enabled = !isSyncingSms
+                        ) {
+                            Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(if (isSyncingSms) "در حال بررسی..." else "همگام‌سازی", fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        }
+
         // 1. Overall Account Balance & Liquidity Card
         item {
             Card(
