@@ -17,8 +17,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.BuildConfig
 import com.example.data.model.BankCard
 import com.example.data.model.BankSmsTemplate
+import com.example.data.update.AppUpdateState
 import com.example.ui.MainViewModel
 import com.example.ui.components.BankCardItem
 import com.example.ui.components.EditCardBalanceDialog
@@ -39,7 +41,10 @@ fun CardsAndSettingsScreen(
     val hasSmsPermissions by viewModel.hasSmsPermissions.collectAsState()
     val isAutoSmsEnabled by viewModel.isAutoSmsEnabled.collectAsState()
     val isSyncingSms by viewModel.isSyncingSms.collectAsState()
+    val githubRepo by viewModel.githubRepo.collectAsState()
+    val updateState by viewModel.updateState.collectAsState()
 
+    var repoInput by remember(githubRepo) { mutableStateOf(githubRepo) }
     var showAddKeywordDialog by remember { mutableStateOf(false) }
     var selectedCategoryForRule by remember { mutableStateOf("خرید") }
     var newKeywordText by remember { mutableStateOf("") }
@@ -53,6 +58,150 @@ fun CardsAndSettingsScreen(
             .testTag("settings_screen"),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        // GitHub App Update Management Card
+        item {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                modifier = Modifier.fillMaxWidth().testTag("settings_github_update_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "بروزرسانی نرم‌افزار از گیتهاب",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                            )
+                            Text(
+                                text = "نسخه نصب‌شده: ${NumberFormatUtils.toPersianDigits(BuildConfig.VERSION_NAME)} (بیلد ${NumberFormatUtils.toPersianDigits(BuildConfig.VERSION_CODE.toString())})",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Default.SystemUpdate,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = repoInput,
+                        onValueChange = { repoInput = it },
+                        label = { Text("آدرس مخزن عمومی گیتهاب (owner/repo)") },
+                        placeholder = { Text("مثال: username/bank-sms-app") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("github_repo_input")
+                    )
+
+                    // Update status badge
+                    when (val state = updateState) {
+                        is AppUpdateState.Checking -> {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                Text(
+                                    text = "در حال بررسی آخرین نسخه در گیتهاب...",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
+                        is AppUpdateState.UpdateAvailable -> {
+                            Surface(
+                                color = MaterialTheme.colorScheme.tertiaryContainer,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "نسخه جدید ${NumberFormatUtils.toPersianDigits(state.latestVersionName)} آماده دانلود است!",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer
+                                    )
+                                    Button(
+                                        onClick = { viewModel.openUpdateDownload(context, state.downloadUrl) },
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth().testTag("settings_download_update_button")
+                                    ) {
+                                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("دانلود و بروزرسانی مستقیم", fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                        }
+                        is AppUpdateState.UpToDate -> {
+                            Text(
+                                text = "برنامه شما به آخرین نسخه منتشرشده بروز است.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = com.example.ui.theme.ColorIncome
+                            )
+                        }
+                        is AppUpdateState.Error -> {
+                            Text(
+                                text = state.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                        is AppUpdateState.RepoNotConfigured -> {
+                            Text(
+                                text = "آدرس مخزن گیتهاب را وارد و ذخیره کنید (در بیلدهای گیتهاب به صورت خودکار تنظیم می‌شود).",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        AppUpdateState.Idle -> Unit
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { viewModel.saveGitHubRepo(context, repoInput) },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f).testTag("save_github_repo_button")
+                        ) {
+                            Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("ذخیره مخزن", fontSize = 12.sp)
+                        }
+                        Button(
+                            onClick = { viewModel.checkForGitHubUpdate(silent = false) },
+                            enabled = updateState !is AppUpdateState.Checking,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1.1f).testTag("check_github_update_button")
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("بررسی بروزرسانی", fontSize = 12.sp)
+                        }
+                    }
+
+                    Text(
+                        text = "نسخه‌های جدید گیتهاب با امضای ثابت و شماره بیلد صعودی ساخته می‌شوند تا مستقیم روی برنامه نصب شوند و تراکنش‌های شما حفظ گردند.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
         // Automatic SMS Settings Card
         item {
             Card(

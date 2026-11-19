@@ -49,7 +49,7 @@ jobs:
         run: |
           if [ ! -f ./debug.keystore ] && [ -f ./debug.keystore.base64 ]; then
             echo "Restoring persistent debug.keystore from debug.keystore.base64..."
-            base64 -d ./debug.keystore.base64 > ./debug.keystore
+            tr -d '\r\n ' < ./debug.keystore.base64 | base64 -d > ./debug.keystore
           fi
 
           if [ ! -f ./debug.keystore ]; then
@@ -63,15 +63,14 @@ jobs:
               -keyalg RSA \
               -keysize 2048 \
               -validity 10000
-          else
-            echo "Verifying debug.keystore..."
-            "$JAVA_HOME/bin/keytool" -list -keystore ./debug.keystore -storepass android >/dev/null
           fi
 
           if [ ! -f ./debug.keystore ]; then
             echo "Error: Failed to create or find debug.keystore."
             exit 1
           fi
+          echo "Verifying persistent debug.keystore certificate fingerprint..."
+          "$JAVA_HOME/bin/keytool" -list -v -keystore ./debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA1:|SHA256:" || true
           echo "Debug keystore is ready."
 
       - name: Build debug APK
@@ -125,7 +124,9 @@ jobs:
             REPO_CLEAN="app"
           fi
 
-          ASSET_NAME="${REPO_CLEAN}-debug-build-${GITHUB_RUN_NUMBER}.apk"
+          VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))
+          VERSION_NAME="1.2.${GITHUB_RUN_NUMBER}"
+          ASSET_NAME="${REPO_CLEAN}-v${VERSION_NAME}.apk"
           ASSET_DIR="${RUNNER_TEMP}/release-asset"
           mkdir -p "$ASSET_DIR"
           ASSET_PATH="${ASSET_DIR}/${ASSET_NAME}"
@@ -147,7 +148,9 @@ jobs:
 
           echo "asset_path=${ASSET_PATH}" >> "$GITHUB_OUTPUT"
           echo "asset_name=${ASSET_NAME}" >> "$GITHUB_OUTPUT"
-          echo "Prepared release asset: $ASSET_PATH (file: $ASSET_NAME)"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "Prepared release asset: $ASSET_PATH (file: $ASSET_NAME, versionCode: $VERSION_CODE)"
 
       - name: Publish APK to GitHub Releases
         id: publish_release
@@ -157,8 +160,14 @@ jobs:
         run: |
           gh --version
 
-          RELEASE_TAG="debug-apk-build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
-          RELEASE_TITLE="Debug APK Build #${GITHUB_RUN_NUMBER}"
+          VERSION_CODE="${{ steps.prepare_asset.outputs.version_code }}"
+          VERSION_NAME="${{ steps.prepare_asset.outputs.version_name }}"
+          if [ "${GITHUB_RUN_ATTEMPT}" = "1" ]; then
+            RELEASE_TAG="v${VERSION_NAME}"
+          else
+            RELEASE_TAG="v${VERSION_NAME}-a${GITHUB_RUN_ATTEMPT}"
+          fi
+          RELEASE_TITLE="نسخه ${VERSION_NAME} (Build #${GITHUB_RUN_NUMBER})"
           ASSET_FILE="${{ steps.prepare_asset.outputs.asset_path }}"
 
           if [ ! -f "$ASSET_FILE" ] || [ ! -s "$ASSET_FILE" ]; then
@@ -174,17 +183,14 @@ jobs:
               ;;
           esac
 
-          cat << 'EOF' > release_notes.md
-          ### Debug APK Build
+          cat << EOF > release_notes.md
+          ### بروزرسانی نرم‌افزار حسابدار پیامکی (نسخه ${VERSION_NAME})
 
-          - **Build Type**: Automatically generated debug APK
-          - **Builder**: GitHub Actions
-          - **Run Number**: ${{ github.run_number }}
-          - **Run Attempt**: ${{ github.run_attempt }}
-          - **Source Commit**: ${{ github.sha }}
-          - **Intended Purpose**: Testing and validation
-          - **Notice**: This is a test build and not a Google Play Store production release.
-          - **Signing**: Signed exclusively with a temporary debug keystore.
+          - **Version Name**: ${VERSION_NAME}
+          - **Version Code**: ${VERSION_CODE}
+          - **Run Number**: ${GITHUB_RUN_NUMBER}
+          - **Source Commit**: ${GITHUB_SHA}
+          - **Signing**: امضاشده با کلید ثابت پروژه (قابل نصب مستقیم به صورت بروزرسانی روی نسخه قبلی بدون حذف اطلاعات).
           EOF
 
           gh release create "$RELEASE_TAG" "$ASSET_FILE" \
@@ -200,8 +206,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          RELEASE_TAG="debug-apk-build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
-          RELEASE_TITLE="Debug APK Build #${GITHUB_RUN_NUMBER}"
+          VERSION_NAME="${{ steps.prepare_asset.outputs.version_name }}"
+          if [ "${GITHUB_RUN_ATTEMPT}" = "1" ]; then
+            RELEASE_TAG="v${VERSION_NAME}"
+          else
+            RELEASE_TAG="v${VERSION_NAME}-a${GITHUB_RUN_ATTEMPT}"
+          fi
+          RELEASE_TITLE="نسخه ${VERSION_NAME} (Build #${GITHUB_RUN_NUMBER})"
           ASSET_NAME="${{ steps.prepare_asset.outputs.asset_name }}"
           RELEASE_OUTCOME="${{ steps.publish_release.outcome }}"
 

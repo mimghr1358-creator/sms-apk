@@ -327,6 +327,168 @@ class ExampleUnitTest {
         )
         assertTrue(com.example.data.sms.SmsImportManager.isDuplicateTransaction(existing, parsed))
     }
+
+    @Test
+    fun testTodayChartAggregatorSummaryAndHourlyBuckets() {
+        val targetDate = JalaliCalendar.JalaliDate(1405, 8, 24)
+        val todayMorningTs = JalaliCalendar.parseShamsiToTimestamp("1405/08/24", "09:15")!!
+        val todayEvening1Ts = JalaliCalendar.parseShamsiToTimestamp("1405/08/24", "17:38")!!
+        val todayEvening2Ts = JalaliCalendar.parseShamsiToTimestamp("1405/08/24", "18:05")!!
+        val yesterdayTs = JalaliCalendar.parseShamsiToTimestamp("1405/08/23", "11:00")!!
+
+        val transactions = listOf(
+            Transaction(
+                id = 1L,
+                bankName = "بانک ملت",
+                cardNumber = "1256573706",
+                type = "DEPOSIT",
+                amount = 500_000L,
+                balance = 4_000_000L,
+                category = "درآمد",
+                description = "واریز صبح",
+                timestamp = todayMorningTs,
+                shamsiDate = "1405/08/24",
+                timeString = "09:15",
+                rawSms = ""
+            ),
+            Transaction(
+                id = 2L,
+                bankName = "بانک مهر",
+                cardNumber = "300361963447",
+                type = "WITHDRAWAL",
+                amount = 150_000L,
+                balance = 3_850_000L,
+                category = "خرید",
+                description = "خرید عصر",
+                timestamp = todayEvening1Ts,
+                shamsiDate = "1405/08/24",
+                timeString = "۱۷:۳۸",
+                rawSms = ""
+            ),
+            Transaction(
+                id = 3L,
+                bankName = "بانک رفاه",
+                cardNumber = "70832304",
+                type = "WITHDRAWAL",
+                amount = 50_000L,
+                balance = 3_800_000L,
+                category = "هزینه",
+                description = "پرداخت عصر",
+                timestamp = todayEvening2Ts,
+                shamsiDate = "1405/08/24",
+                timeString = "18:05",
+                rawSms = ""
+            ),
+            Transaction(
+                id = 4L,
+                bankName = "بانک ملت",
+                cardNumber = "1256573706",
+                type = "DEPOSIT",
+                amount = 999_000L,
+                balance = 3_500_000L,
+                category = "درآمد",
+                description = "تراکنش دیروز",
+                timestamp = yesterdayTs,
+                shamsiDate = "1405/08/23",
+                timeString = "11:00",
+                rawSms = ""
+            )
+        )
+
+        val summary = com.example.data.model.TodayChartAggregator.buildTodaySummary(
+            transactions = transactions,
+            targetJalali = targetDate
+        )
+
+        assertEquals("1405/08/24", summary.shamsiDate)
+        assertEquals(500_000L, summary.income)
+        assertEquals(200_000L, summary.expense)
+        assertEquals(300_000L, summary.net)
+        assertEquals(3, summary.transactionCount)
+        assertEquals(6, summary.hourlyBuckets.size)
+
+        // Bucket 2 covers 08:00..12:00
+        val bucket0812 = summary.hourlyBuckets[2]
+        assertEquals(500_000L, bucket0812.income)
+        assertEquals(0L, bucket0812.expense)
+        assertEquals(1, bucket0812.count)
+
+        // Bucket 4 covers 16:00..20:00 (handles Persian digits "۱۷:۳۸" and English "18:05")
+        val bucket1620 = summary.hourlyBuckets[4]
+        assertEquals(0L, bucket1620.income)
+        assertEquals(200_000L, bucket1620.expense)
+        assertEquals(2, bucket1620.count)
+    }
+
+    @Test
+    fun testGitHubRepoSlugNormalization() {
+        val mgr = com.example.data.update.GitHubUpdateManager
+        assertEquals("octocat/bank-sms", mgr.normalizeRepoSlug("octocat/bank-sms"))
+        assertEquals("octocat/bank-sms", mgr.normalizeRepoSlug("https://github.com/octocat/bank-sms.git"))
+        assertEquals("octocat/bank-sms", mgr.normalizeRepoSlug("github.com/octocat/bank-sms/releases"))
+        assertEquals("", mgr.normalizeRepoSlug("only-owner"))
+        assertEquals("", mgr.normalizeRepoSlug("   "))
+    }
+
+    @Test
+    fun testGitHubReleaseVersionParsingAndComparison() {
+        val mgr = com.example.data.update.GitHubUpdateManager
+
+        assertEquals(
+            108,
+            mgr.parseRemoteVersionCode(
+                tagName = "v1.2.8",
+                releaseName = "نسخه 1.2.8",
+                body = "- **Version Code**: 108\n- **Version Name**: 1.2.8"
+            )
+        )
+        assertEquals(
+            112,
+            mgr.parseRemoteVersionCode(
+                tagName = "debug-apk-build-12-1",
+                releaseName = null,
+                body = null
+            )
+        )
+
+        val mockReleaseJson = """
+            {
+              "tag_name": "v1.2.5",
+              "name": "نسخه 1.2.5 (Build #5)",
+              "html_url": "https://github.com/user/bank-sms/releases/tag/v1.2.5",
+              "body": "### بروزرسانی\n- **Version Name**: 1.2.5\n- **Version Code**: 105",
+              "assets": [
+                {
+                  "name": "checksums.txt",
+                  "browser_download_url": "https://github.com/user/bank-sms/releases/download/v1.2.5/checksums.txt"
+                },
+                {
+                  "name": "bank-sms-v1.2.5.apk",
+                  "browser_download_url": "https://github.com/user/bank-sms/releases/download/v1.2.5/bank-sms-v1.2.5.apk"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val available = mgr.parseLatestReleaseJson(
+            jsonBody = mockReleaseJson,
+            currentVersionCode = 103,
+            currentVersionName = "1.2.3"
+        )
+        assertTrue(available is com.example.data.update.AppUpdateState.UpdateAvailable)
+        val updateInfo = available as com.example.data.update.AppUpdateState.UpdateAvailable
+        assertEquals("1.2.5", updateInfo.latestVersionName)
+        assertEquals(105, updateInfo.latestVersionCode)
+        assertTrue(updateInfo.downloadUrl.endsWith("bank-sms-v1.2.5.apk"))
+
+        val upToDate = mgr.parseLatestReleaseJson(
+            jsonBody = mockReleaseJson,
+            currentVersionCode = 105,
+            currentVersionName = "1.2.5"
+        )
+        assertTrue(upToDate is com.example.data.update.AppUpdateState.UpToDate)
+    }
 }
+
 
 

@@ -25,9 +25,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.BankCard
+import com.example.data.model.DateRangeFilter
 import com.example.data.model.Transaction
+import com.example.data.update.AppUpdateState
 import com.example.ui.MainViewModel
 import com.example.ui.components.BankCardItem
+import com.example.ui.components.DashboardTodayChartsSection
 import com.example.ui.components.EditCardBalanceDialog
 import com.example.ui.components.TransactionItemCard
 import com.example.ui.theme.*
@@ -48,6 +51,9 @@ fun DashboardScreen(
     val cards by viewModel.allCards.collectAsState()
     val totalAccountsBalance by viewModel.totalAccountsBalance.collectAsState()
     val bankSummaries by viewModel.bankSummaries.collectAsState()
+    val todaySummary by viewModel.todaySummary.collectAsState()
+    val updateState by viewModel.updateState.collectAsState()
+    val isUpdateBannerDismissed by viewModel.isUpdateBannerDismissed.collectAsState()
     val hasSmsPermissions by viewModel.hasSmsPermissions.collectAsState()
     val isAutoSmsEnabled by viewModel.isAutoSmsEnabled.collectAsState()
     val isSyncingSms by viewModel.isSyncingSms.collectAsState()
@@ -64,6 +70,75 @@ fun DashboardScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        // -1. GitHub App Update Banner (when a newer release is published)
+        val availableUpdate = updateState as? AppUpdateState.UpdateAvailable
+        if (availableUpdate != null && !isUpdateBannerDismissed) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.tertiaryContainer
+                    ),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("github_update_banner")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.SystemUpdate,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                                Column {
+                                    Text(
+                                        text = "نسخه جدید ${NumberFormatUtils.toPersianDigits(availableUpdate.latestVersionName)} آماده بروزرسانی است",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer
+                                    )
+                                    Text(
+                                        text = "بروزرسانی مستقیم از گیتهاب بدون نیاز به حذف برنامه و بدون پاک شدن داده‌ها",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f)
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = { viewModel.dismissUpdateBanner() },
+                                modifier = Modifier.testTag("dismiss_update_banner_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "بستن اعلان",
+                                    tint = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                            }
+                        }
+                        Button(
+                            onClick = { viewModel.openUpdateDownload(context, availableUpdate.downloadUrl) },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("download_github_update_button")
+                        ) {
+                            Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("دانلود و بروزرسانی مستقیم از گیتهاب", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+
         // 0. Auto SMS Status & Activation Banner
         item {
             if (!hasSmsPermissions) {
@@ -387,6 +462,17 @@ fun DashboardScreen(
                     Text("اکسل", fontSize = 13.sp)
                 }
             }
+        }
+
+        // 2.5 Today's Financial Charts (Comparison Column + Hourly Breakdown)
+        item {
+            DashboardTodayChartsSection(
+                summary = todaySummary,
+                onOpenReports = {
+                    viewModel.selectedReportDateFilter.value = DateRangeFilter.TODAY
+                    onNavigateToTab(3) // Tab 3 = Reports
+                }
+            )
         }
 
         // 3. Per-Bank Balance Summary ("به تفکیک نام بانک")

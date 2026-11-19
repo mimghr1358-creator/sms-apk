@@ -8,8 +8,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.FileDownload
-import androidx.compose.material.icons.filled.PieChart
-import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -18,11 +16,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.data.model.DateRangeFilter
 import com.example.ui.MainViewModel
 import com.example.ui.components.CategoryDonutChart
 import com.example.ui.components.IncomeExpenseBarChart
+import com.example.ui.components.TodayHourlyBarChart
+import com.example.ui.components.TodayIncomeExpenseComparisonChart
+import com.example.util.JalaliCalendar
 import com.example.util.NumberFormatUtils
 
 @Composable
@@ -31,16 +31,20 @@ fun ReportsScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val selectedDateFilter by viewModel.selectedDateFilter.collectAsState()
+    val selectedDateFilter by viewModel.selectedReportDateFilter.collectAsState()
     val selectedBank by viewModel.selectedBankFilter.collectAsState()
     val selectedCard by viewModel.selectedCardFilter.collectAsState()
     val availableBanks by viewModel.availableBanks.collectAsState()
     val cards by viewModel.allCards.collectAsState()
-    val income by viewModel.filteredIncome.collectAsState()
-    val expense by viewModel.filteredExpense.collectAsState()
-    val categories by viewModel.categorySummaries.collectAsState()
-    val bankSummaries by viewModel.bankSummaries.collectAsState()
-    val transactions by viewModel.filteredTransactions.collectAsState()
+    val income by viewModel.reportIncome.collectAsState()
+    val expense by viewModel.reportExpense.collectAsState()
+    val categories by viewModel.reportCategorySummaries.collectAsState()
+    val bankSummaries by viewModel.reportBankSummaries.collectAsState()
+    val hourlyBuckets by viewModel.reportHourlyBuckets.collectAsState()
+    val transactions by viewModel.reportTransactions.collectAsState()
+
+    val todayDisplay = remember { JalaliCalendar.now().toDisplayString() }
+    val todayShamsi = remember { JalaliCalendar.now().format() }
 
     Column(
         modifier = modifier
@@ -60,41 +64,46 @@ fun ReportsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "گزارش‌های مالی و نمودارها",
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                     )
                     Text(
-                        text = "بررسی جریان درآمد و هزینه به تفکیک بانک و بازه زمانی",
+                        text = if (selectedDateFilter == DateRangeFilter.TODAY) {
+                            "گزارش روز جاری: $todayDisplay (${NumberFormatUtils.toPersianDigits(todayShamsi)})"
+                        } else {
+                            "بررسی جریان درآمد و هزینه به تفکیک بانک و بازه زمانی"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 
                 FilledTonalIconButton(
-                    onClick = { viewModel.exportToExcel(context) },
+                    onClick = { viewModel.exportReportToExcel(context) },
                     modifier = Modifier.testTag("reports_export_button")
                 ) {
                     Icon(Icons.Default.FileDownload, contentDescription = "خروجی اکسل")
                 }
             }
 
-            // Date Range Selection Chips
+            // Date Range Selection Chips (TODAY is first and default)
             Text(
-                text = "انتخاب بازه تاریخی:",
+                text = "انتخاب بازه تاریخی (پیش‌فرض امروز):",
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
             )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+                    .horizontalScroll(rememberScrollState())
+                    .testTag("reports_date_filter_row"),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 DateRangeFilter.values().filter { it != DateRangeFilter.CUSTOM }.forEach { filter ->
                     FilterChip(
                         selected = selectedDateFilter == filter,
-                        onClick = { viewModel.selectedDateFilter.value = filter },
+                        onClick = { viewModel.selectedReportDateFilter.value = filter },
                         label = { Text(filter.title) },
                         shape = RoundedCornerShape(10.dp)
                     )
@@ -163,11 +172,35 @@ fun ReportsScreen(
                 }
             }
 
-            // Chart 1: Income vs Expense Comparison Bar
-            IncomeExpenseBarChart(
+            // Chart 1: Vertical Column Comparison Chart (Income vs Expense)
+            TodayIncomeExpenseComparisonChart(
                 income = income,
-                expense = expense
+                expense = expense,
+                title = if (selectedDateFilter == DateRangeFilter.TODAY) {
+                    "نمودار مقایسه درآمد و هزینه امروز"
+                } else {
+                    "نمودار مقایسه درآمد و هزینه (${selectedDateFilter.title})"
+                },
+                subtitle = if (selectedDateFilter == DateRangeFilter.TODAY) {
+                    "$todayDisplay — ${NumberFormatUtils.toPersianDigits(transactions.size.toString())} تراکنش"
+                } else {
+                    "${NumberFormatUtils.toPersianDigits(transactions.size.toString())} تراکنش در بازه انتخابی"
+                }
             )
+
+            // Chart 2: Hourly Breakdown Chart for Today
+            if (selectedDateFilter == DateRangeFilter.TODAY) {
+                TodayHourlyBarChart(
+                    buckets = hourlyBuckets,
+                    title = "نمودار تفکیک ساعتی درآمد و هزینه امروز"
+                )
+            } else {
+                // Horizontal ratio summary bar for multi-day ranges
+                IncomeExpenseBarChart(
+                    income = income,
+                    expense = expense
+                )
+            }
 
             // Per-Bank Performance & Balance Breakdown ("به تفکیک نام بانک")
             if (bankSummaries.isNotEmpty()) {
@@ -250,7 +283,7 @@ fun ReportsScreen(
                 }
             }
 
-            // Chart 2: Category Donut Chart
+            // Chart 3: Category Donut Chart
             CategoryDonutChart(
                 categories = categories,
                 totalAmount = expense,
@@ -282,7 +315,7 @@ fun ReportsScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Button(
-                            onClick = { viewModel.exportToExcel(context) },
+                            onClick = { viewModel.exportReportToExcel(context) },
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1.3f).testTag("export_excel_action")
                         ) {
@@ -292,7 +325,7 @@ fun ReportsScreen(
                         }
 
                         OutlinedButton(
-                            onClick = { viewModel.copyCsv(context) },
+                            onClick = { viewModel.copyReportCsv(context) },
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f).testTag("copy_csv_action")
                         ) {

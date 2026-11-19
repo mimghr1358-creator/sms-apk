@@ -11,6 +11,8 @@ import com.example.data.parser.BankSmsParser
 import com.example.data.parser.BankSmsSample
 import com.example.data.parser.SampleBankMessages
 import com.example.data.sms.SmsImportManager
+import com.example.data.update.AppUpdateState
+import com.example.data.update.GitHubUpdateManager
 import com.example.util.JalaliCalendar
 import com.example.util.NumberFormatUtils
 import kotlinx.coroutines.Dispatchers
@@ -41,8 +43,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val allTemplates: StateFlow<List<BankSmsTemplate>> = templateDao.getAllTemplates()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    // Filters
+    // Filters (Transactions defaults to ALL; Reports defaults to TODAY)
     val selectedDateFilter = MutableStateFlow(DateRangeFilter.ALL)
+    val selectedReportDateFilter = MutableStateFlow(DateRangeFilter.TODAY)
     val selectedCategoryFilter = MutableStateFlow<String?>(null)
     val selectedBankFilter = MutableStateFlow<String?>(null)
     val selectedCardFilter = MutableStateFlow<String?>(null)
@@ -59,6 +62,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val isSyncingSms = MutableStateFlow(false)
     val lastSyncedCountText = MutableStateFlow<String?>(null)
 
+    // GitHub Update Checker states
+    val githubRepo = MutableStateFlow(GitHubUpdateManager.getConfiguredRepo(application))
+    val updateState = MutableStateFlow<AppUpdateState>(AppUpdateState.Idle)
+    val isUpdateBannerDismissed = MutableStateFlow(false)
+
     // Snack / Toast message event
     private val _userMessage = MutableSharedFlow<String>()
     val userMessage = _userMessage.asSharedFlow()
@@ -70,6 +78,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (existing.isEmpty()) {
                 seedDemoTransactions()
             }
+        }
+        // Automatically check GitHub public releases if repository is configured
+        if (githubRepo.value.isNotBlank()) {
+            checkForGitHubUpdate(silent = true)
         }
     }
 
@@ -154,6 +166,102 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // Category Breakdown summaries for Charts
     val categorySummaries: StateFlow<List<CategorySummary>> = filteredTransactions.map { list ->
+        val expenseList = list.filter { !it.isDeposit }
+        val totalExp = expenseList.sumOf { it.amount }.coerceAtLeast(1L)
+
+        val groups = expenseList.groupBy { it.category }
+        val colorMap = mapOf(
+            "خرید" to 0xFF2563EBL,
+            "انتقال" to 0xFFD97706L,
+            "هزینه" to 0xFFDC2626L,
+            "سایر" to 0xFF64748BL,
+            "درآمد" to 0xFF16A34AL
+        )
+
+        groups.map { (cat, items) ->
+            val sum = items.sumOf { it.amount }
+            val pct = (sum.toFloat() / totalExp) * 100f
+            CategorySummary(
+                category = cat,
+                totalAmount = sum,
+                count = items.size,
+                percentage = pct,
+                colorHex = colorMap[cat] ?: 0xFF64748BL
+            )
+        }.sortedByDescending { it.totalAmount }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // Always-live Today financial summary for Dashboard charts
+    val todaySummary: StateFlow<TodayFinancialSummary> = allTransactions.map { list ->
+        TodayChartAggregator.buildTodaySummary(list)
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        TodayChartAggregator.buildTodaySummary(emptyList())
+    )
+
+    // Dedicated Reports screen streams (defaults to TODAY)
+    val reportTransactions: StateFlow<List<Transaction>> = combine(
+        allTransactions,
+        selectedReportDateFilter,
+        selectedBankFilter,
+        selectedCardFilter
+    ) { txList, dateFilter, bankFilter, cardFilter ->
+        val (startTime, endTime) = computeTimeRange(dateFilter)
+        val todayShamsi = JalaliCalendar.now().format()
+
+        txList.filter { t ->
+            val matchesTime = if (dateFilter == DateRangeFilter.TODAY) {
+                TodayChartAggregator.isTransactionOnDate(t, todayShamsi, startTime, endTime)
+            } else {
+                t.timestamp in startTime..endTime
+            }
+            val matchesBank = bankFilter == null || t.bankName == bankFilter
+            val matchesCard = cardFilter == null || t.cardNumber == cardFilter
+            matchesTime && matchesBank && matchesCard
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val reportIncome: StateFlow<Long> = reportTransactions.map { list ->
+        list.filter { it.isDeposit }.sumOf { it.amount }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
+
+    val reportExpense: StateFlow<Long> = reportTransactions.map { list ->
+        list.filter { !it.isDeposit }.sumOf { it.amount }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
+
+    val reportHourlyBuckets: StateFlow<List<HourlyFinancialBucket>> = reportTransactions.map { list ->
+        TodayChartAggregator.buildHourlyBuckets(list)
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        TodayChartAggregator.buildHourlyBuckets(emptyList())
+    )
+
+    val reportBankSummaries: StateFlow<List<BankSummary>> = combine(
+        reportTransactions,
+        allCards
+    ) { txList, cards ->
+        val bankNames = (txList.map { it.bankName } + cards.map { it.bankName })
+            .map { it.trim() }
+            .filter { it.isNotBlank() && it != "نامشخص" }
+            .distinct()
+
+        bankNames.map { bank ->
+            val bankTxs = txList.filter { it.bankName == bank }
+            val bankCards = cards.filter { it.bankName == bank }
+            BankSummary(
+                bankName = bank,
+                totalIncome = bankTxs.filter { it.isDeposit }.sumOf { it.amount },
+                totalExpense = bankTxs.filter { !it.isDeposit }.sumOf { it.amount },
+                totalBalance = bankCards.sumOf { it.currentBalance },
+                accountCount = bankCards.size,
+                transactionCount = bankTxs.size
+            )
+        }.sortedByDescending { it.totalIncome + it.totalExpense + it.totalBalance }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val reportCategorySummaries: StateFlow<List<CategorySummary>> = reportTransactions.map { list ->
         val expenseList = list.filter { !it.isDeposit }
         val totalExp = expenseList.sumOf { it.amount }.coerceAtLeast(1L)
 
@@ -483,6 +591,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun exportReportToExcel(context: Context) {
+        val list = reportTransactions.value
+        if (list.isEmpty()) {
+            viewModelScope.launch { _userMessage.emit("در این بازه گزارش، تراکنشی برای صدور یافت نشد") }
+            return
+        }
+        val success = ExcelExporter.exportAndShare(context, list)
+        if (!success) {
+            viewModelScope.launch { _userMessage.emit("خطا در ایجاد فایل اکسل") }
+        }
+    }
+
     fun copyCsv(context: Context) {
         val list = filteredTransactions.value
         if (list.isEmpty()) {
@@ -491,6 +611,79 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         ExcelExporter.copyToClipboard(context, list)
         viewModelScope.launch { _userMessage.emit("داده‌های اکسل در حافظه کپی شدند") }
+    }
+
+    fun copyReportCsv(context: Context) {
+        val list = reportTransactions.value
+        if (list.isEmpty()) {
+            viewModelScope.launch { _userMessage.emit("در این بازه گزارش، تراکنشی وجود ندارد") }
+            return
+        }
+        ExcelExporter.copyToClipboard(context, list)
+        viewModelScope.launch { _userMessage.emit("داده‌های گزارش در حافظه کپی شدند") }
+    }
+
+    // GitHub Update Checker Actions
+    fun saveGitHubRepo(context: Context, rawInput: String) {
+        val normalized = GitHubUpdateManager.saveConfiguredRepo(context, rawInput)
+        githubRepo.value = normalized
+        viewModelScope.launch {
+            if (normalized.isBlank()) {
+                updateState.value = AppUpdateState.RepoNotConfigured
+                _userMessage.emit("فرمت آدرس مخزن گیتهاب نامعتبر است (مثال: username/repo)")
+            } else {
+                _userMessage.emit("مخزن گیتهاب ذخیره شد: $normalized")
+                checkForGitHubUpdate(silent = false)
+            }
+        }
+    }
+
+    fun checkForGitHubUpdate(silent: Boolean = false) {
+        val repo = githubRepo.value.trim()
+        if (repo.isBlank()) {
+            updateState.value = AppUpdateState.RepoNotConfigured
+            if (!silent) {
+                viewModelScope.launch {
+                    _userMessage.emit("ابتدا آدرس مخزن عمومی گیتهاب (owner/repo) را در تنظیمات وارد کنید")
+                }
+            }
+            return
+        }
+
+        if (updateState.value is AppUpdateState.Checking) return
+
+        viewModelScope.launch {
+            updateState.value = AppUpdateState.Checking
+            val result = GitHubUpdateManager.checkLatestRelease(repo)
+            updateState.value = result
+            if (result is AppUpdateState.UpdateAvailable) {
+                isUpdateBannerDismissed.value = false
+                if (!silent) {
+                    _userMessage.emit("نسخه جدید ${result.latestVersionName} در گیتهاب منتشر شده است")
+                }
+            } else if (!silent) {
+                when (result) {
+                    is AppUpdateState.UpToDate ->
+                        _userMessage.emit("شما از آخرین نسخه برنامه (${result.currentVersionName}) استفاده می‌کنید")
+                    is AppUpdateState.Error ->
+                        _userMessage.emit(result.message)
+                    else -> Unit
+                }
+            }
+        }
+    }
+
+    fun dismissUpdateBanner() {
+        isUpdateBannerDismissed.value = true
+    }
+
+    fun openUpdateDownload(context: Context, url: String) {
+        val opened = GitHubUpdateManager.openDownloadUrl(context, url)
+        if (!opened) {
+            viewModelScope.launch {
+                _userMessage.emit("امکان باز کردن لینک دانلود بروزرسانی وجود نداشت")
+            }
+        }
     }
 
     private fun computeTimeRange(filter: DateRangeFilter): Pair<Long, Long> {

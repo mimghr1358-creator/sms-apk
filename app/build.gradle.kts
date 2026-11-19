@@ -13,11 +13,28 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
+    val githubRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.trim()?.toIntOrNull()
+    val computedVersionCode = if (githubRunNumber != null && githubRunNumber > 0) {
+      100 + githubRunNumber
+    } else {
+      3
+    }
+    val computedVersionName = if (githubRunNumber != null && githubRunNumber > 0) {
+      "1.2.$githubRunNumber"
+    } else {
+      "1.2"
+    }
+    val githubRepo = (System.getenv("GITHUB_REPOSITORY") ?: "")
+      .trim()
+      .replace("\"", "")
+
     applicationId = "com.aistudio.banksms.kzpvrq"
     minSdk = 24
     targetSdk = 36
-    versionCode = 2
-    versionName = "1.1"
+    versionCode = computedVersionCode
+    versionName = computedVersionName
+
+    buildConfigField("String", "GITHUB_REPO", "\"$githubRepo\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
