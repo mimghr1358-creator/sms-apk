@@ -50,7 +50,7 @@ fun DashboardScreen(
     val transactions by viewModel.allTransactions.collectAsState()
     val cards by viewModel.allCards.collectAsState()
     val totalAccountsBalance by viewModel.totalAccountsBalance.collectAsState()
-    val bankSummaries by viewModel.bankSummaries.collectAsState()
+    val bankSummaries by viewModel.allBankSummaries.collectAsState()
     val todaySummary by viewModel.todaySummary.collectAsState()
     val updateState by viewModel.updateState.collectAsState()
     val isUpdateBannerDismissed by viewModel.isUpdateBannerDismissed.collectAsState()
@@ -60,8 +60,8 @@ fun DashboardScreen(
 
     var editingCardForBalance by remember { mutableStateOf<BankCard?>(null) }
 
-    val totalIncome = transactions.filter { it.isDeposit }.sumOf { it.amount }
-    val totalExpense = transactions.filter { !it.isDeposit }.sumOf { it.amount }
+    val totalIncome = transactions.filter { it.isDeposit }.sumOf { it.amount.coerceAtLeast(0L) }
+    val totalExpense = transactions.filter { !it.isDeposit }.sumOf { it.amount.coerceAtLeast(0L) }
 
     LazyColumn(
         modifier = modifier
@@ -108,7 +108,11 @@ fun DashboardScreen(
                                         color = MaterialTheme.colorScheme.onTertiaryContainer
                                     )
                                     Text(
-                                        text = "بروزرسانی مستقیم از گیتهاب بدون نیاز به حذف برنامه و بدون پاک شدن داده‌ها",
+                                        text = when (availableUpdate.isSignatureCompatible) {
+                                            true -> "امضای دیجیتال منطبق است — بروزرسانی مستقیم بدون حذف برنامه و بدون پاک شدن داده‌ها"
+                                            false -> "امضای نسخه فعلی (کلید موقت قدیمی) با کلید ثابت جدید متفاوت است؛ فقط این یک بار نسخه قبلی را حذف و نسخه جدید را نصب کنید تا از این پس همه بروزرسانی‌ها مستقیم انجام شوند."
+                                            null -> "بروزرسانی مستقیم از گیتهاب بدون نیاز به حذف برنامه و بدون پاک شدن داده‌ها"
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f)
                                     )
@@ -322,7 +326,7 @@ fun DashboardScreen(
                                 )
                             )
                             Text(
-                                text = "تومان",
+                                text = "ریال",
                                 style = MaterialTheme.typography.titleMedium.copy(
                                     color = Color.White.copy(alpha = 0.85f),
                                     fontWeight = FontWeight.Medium
@@ -365,7 +369,7 @@ fun DashboardScreen(
                                         style = MaterialTheme.typography.labelSmall.copy(color = Color.White.copy(alpha = 0.7f), fontSize = 10.sp)
                                     )
                                     Text(
-                                        text = "${NumberFormatUtils.formatWithCommas(totalIncome)} تومان",
+                                        text = "${NumberFormatUtils.formatWithCommas(totalIncome)} ریال",
                                         style = MaterialTheme.typography.bodySmall.copy(
                                             color = Color.White,
                                             fontWeight = FontWeight.Bold
@@ -398,7 +402,7 @@ fun DashboardScreen(
                                         style = MaterialTheme.typography.labelSmall.copy(color = Color.White.copy(alpha = 0.7f), fontSize = 10.sp)
                                     )
                                     Text(
-                                        text = "${NumberFormatUtils.formatWithCommas(totalExpense)} تومان",
+                                        text = "${NumberFormatUtils.formatWithCommas(totalExpense)} ریال",
                                         style = MaterialTheme.typography.bodySmall.copy(
                                             color = Color.White,
                                             fontWeight = FontWeight.Bold
@@ -522,7 +526,7 @@ fun DashboardScreen(
                                         )
                                     }
                                     Text(
-                                        text = "${NumberFormatUtils.formatWithCommas(summary.totalBalance)} تومان",
+                                        text = "${NumberFormatUtils.formatWithCommas(summary.totalBalance)} ریال",
                                         style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold)
                                     )
                                     Text(

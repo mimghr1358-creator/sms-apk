@@ -14,15 +14,16 @@ android {
 
   defaultConfig {
     val githubRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.trim()?.toIntOrNull()
+    val githubRunAttempt = System.getenv("GITHUB_RUN_ATTEMPT")?.trim()?.toIntOrNull()?.coerceIn(1, 9) ?: 1
     val computedVersionCode = if (githubRunNumber != null && githubRunNumber > 0) {
-      100 + githubRunNumber
+      1000 + (githubRunNumber * 10) + githubRunAttempt
     } else {
-      3
+      1000
     }
     val computedVersionName = if (githubRunNumber != null && githubRunNumber > 0) {
-      "1.2.$githubRunNumber"
+      "1.3.$githubRunNumber"
     } else {
-      "1.2"
+      "1.3.0"
     }
     val githubRepo = (System.getenv("GITHUB_REPOSITORY") ?: "")
       .trim()

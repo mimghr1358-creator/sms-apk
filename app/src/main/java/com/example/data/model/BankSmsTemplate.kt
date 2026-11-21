@@ -13,7 +13,7 @@ data class BankSmsTemplate(
     val cardIdentifier: String, // e.g. "6321" or account number prefix
     val typePattern: String = "SIGN_INDICATOR", // "SIGN_INDICATOR", "KEYWORD_DEPOSIT", "KEYWORD_WITHDRAWAL"
     val defaultCategory: String = "هزینه", // "هزینه", "درآمد", "خرید", "انتقال", "سایر"
-    val isRial: Boolean = true, // Whether amounts in this bank's SMS are in Rials (divided by 10)
+    val isRial: Boolean = true, // true = SMS amounts are in Rials (kept as-is); false = SMS amounts are in Tomans (multiplied by 10 to Rials)
     val accountLineIndex: Int = 0,
     val amountLineIndex: Int = 1,
     val dateLineIndex: Int = 2,

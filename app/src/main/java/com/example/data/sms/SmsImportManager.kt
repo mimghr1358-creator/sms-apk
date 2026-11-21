@@ -59,7 +59,7 @@ object SmsImportManager {
         senderAddress: String?,
         parsed: ParsedSmsResult
     ): Boolean {
-        if (!parsed.isValid || parsed.amountTomans <= 0L) return false
+        if (!parsed.isValid || parsed.amountRials <= 0L) return false
 
         val normalized = NumberFormatUtils.toEnglishDigits(rawSms)
         val hasBalanceOrAmountIndicator =
@@ -87,7 +87,7 @@ object SmsImportManager {
         if (parsed.matchedTemplateTitle != null) return true
         if (parsed.bankName != "نامشخص" && hasBalanceOrAmountIndicator) return true
 
-        val hasExplicitBalance = parsed.balanceTomans != null &&
+        val hasExplicitBalance = parsed.balanceRials != null &&
             (normalized.contains("مانده") || normalized.contains("موجودی") || normalized.contains("موجودى"))
         val hasSignedAmount = normalized.contains(Regex("(?<![/\\d:])(?:\\d{1,3}(?:,\\d{3})+|\\d{4,})[+\\-]"))
         if (hasExplicitBalance && (hasSignedAmount || normalized.contains("واریز") || normalized.contains("برداشت") || normalized.contains("حساب") || normalized.contains("کارت"))) {
@@ -119,13 +119,13 @@ object SmsImportManager {
             val sameCoreFields = existing.bankName == candidate.bankName &&
                 NumberFormatUtils.toEnglishDigits(existing.cardNumber).trim() == cleanCard &&
                 existing.type == candidate.type &&
-                existing.amount == candidate.amountTomans &&
+                existing.amount == candidate.amountRials &&
                 existing.shamsiDate == candidate.shamsiDate &&
                 existing.timeString == candidate.timeString
 
             if (!sameCoreFields) return@any false
 
-            candidate.balanceTomans == null || existing.balance == null || existing.balance == candidate.balanceTomans
+            candidate.balanceRials == null || existing.balance == null || existing.balance == candidate.balanceRials
         }
     }
 
@@ -156,8 +156,8 @@ object SmsImportManager {
             bankName = parsed.bankName,
             cardNumber = parsed.cardNumber,
             type = parsed.type,
-            amount = parsed.amountTomans,
-            balance = parsed.balanceTomans,
+            amount = parsed.amountRials,
+            balance = parsed.balanceRials,
             category = parsed.category,
             description = parsed.description,
             timestamp = effectiveTimestamp,
@@ -235,8 +235,8 @@ object SmsImportManager {
                     bankName = parsed.bankName,
                     cardNumber = parsed.cardNumber,
                     type = parsed.type,
-                    amount = parsed.amountTomans,
-                    balance = parsed.balanceTomans,
+                    amount = parsed.amountRials,
+                    balance = parsed.balanceRials,
                     category = parsed.category,
                     description = parsed.description,
                     timestamp = effectiveTimestamp,
@@ -268,7 +268,7 @@ object SmsImportManager {
         db: AppDatabase,
         bankName: String,
         cardNumber: String,
-        balanceTomans: Long?,
+        balanceRials: Long?,
         txTimestamp: Long
     ) {
         val cleanCard = NumberFormatUtils.toEnglishDigits(cardNumber).trim()
@@ -285,7 +285,7 @@ object SmsImportManager {
             }
 
         val latestForCard = db.transactionDao().getLatestTransactionByCardSync(cleanCard)
-        val shouldUpdateBalance = balanceTomans != null &&
+        val shouldUpdateBalance = balanceRials != null &&
             (latestForCard == null || txTimestamp >= latestForCard.timestamp)
 
         if (existing != null) {
@@ -293,7 +293,7 @@ object SmsImportManager {
                 existing.copy(
                     bankName = if (bankName != "نامشخص") bankName else existing.bankName,
                     cardNumber = cleanCard,
-                    currentBalance = if (shouldUpdateBalance) balanceTomans!! else existing.currentBalance
+                    currentBalance = if (shouldUpdateBalance) balanceRials!! else existing.currentBalance
                 )
             )
         } else {
@@ -303,7 +303,7 @@ object SmsImportManager {
                     cardNumber = cleanCard,
                     cardTitle = "حساب $bankName",
                     colorHex = colorHexForBank(bankName),
-                    currentBalance = balanceTomans ?: 0L
+                    currentBalance = balanceRials ?: 0L
                 )
             )
         }

@@ -88,8 +88,8 @@ object TodayChartAggregator {
         return TodayFinancialSummary(
             shamsiDate = targetShamsi,
             displayDate = targetJalali.toDisplayString(),
-            income = todayTxs.filter { it.isDeposit }.sumOf { it.amount },
-            expense = todayTxs.filter { !it.isDeposit }.sumOf { it.amount },
+            income = todayTxs.filter { it.isDeposit }.sumOf { it.amount.coerceAtLeast(0L) },
+            expense = todayTxs.filter { !it.isDeposit }.sumOf { it.amount.coerceAtLeast(0L) },
             transactionCount = todayTxs.size,
             hourlyBuckets = buckets
         )
@@ -103,10 +103,11 @@ object TodayChartAggregator {
         for (tx in dayTransactions) {
             val hour = extractHour(tx)
             val idx = (hour / 4).coerceIn(0, slotSpecs.lastIndex)
+            val safeAmount = tx.amount.coerceAtLeast(0L)
             if (tx.isDeposit) {
-                incomes[idx] += tx.amount
+                incomes[idx] += safeAmount
             } else {
-                expenses[idx] += tx.amount
+                expenses[idx] += safeAmount
             }
             counts[idx]++
         }

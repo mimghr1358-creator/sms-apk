@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.db.AppDatabase
+import com.example.data.db.RialCurrencyMigrator
 import com.example.data.export.ExcelExporter
 import com.example.data.model.*
 import com.example.data.parser.BankSmsParser
@@ -64,6 +65,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // GitHub Update Checker states
     val githubRepo = MutableStateFlow(GitHubUpdateManager.getConfiguredRepo(application))
+    val installedSigningSha256: String? = GitHubUpdateManager.getInstalledSigningSha256(application)
     val updateState = MutableStateFlow<AppUpdateState>(AppUpdateState.Idle)
     val isUpdateBannerDismissed = MutableStateFlow(false)
 
@@ -72,8 +74,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val userMessage = _userMessage.asSharedFlow()
 
     init {
-        // Seed default demo data if first run
+        // Migrate legacy Toman records to exact Rials once, or seed Rial demo data on fresh install
         viewModelScope.launch(Dispatchers.IO) {
+            RialCurrencyMigrator.migrateIfNeeded(application, db)
             val existing = transactionDao.getAllTransactionsSync()
             if (existing.isEmpty()) {
                 seedDemoTransactions()
@@ -115,9 +118,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val query = values[5] as String
 
         val (startTime, endTime) = computeTimeRange(dateFilter)
+        val todayShamsi = JalaliCalendar.now().format()
 
         txList.filter { t ->
-            val matchesTime = t.timestamp in startTime..endTime
+            val matchesTime = if (dateFilter == DateRangeFilter.TODAY) {
+                TodayChartAggregator.isTransactionOnDate(t, todayShamsi, startTime, endTime)
+            } else {
+                t.timestamp in startTime..endTime
+            }
             val matchesCategory = catFilter == null || t.category == catFilter
             val matchesBank = bankFilter == null || t.bankName == bankFilter
             val matchesCard = cardFilter == null || t.cardNumber == cardFilter
@@ -131,16 +139,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    // Aggregates for filtered data
+    // Aggregates for filtered data (strictly in Rials)
     val filteredIncome: StateFlow<Long> = filteredTransactions.map { list ->
-        list.filter { it.isDeposit }.sumOf { it.amount }
+        list.filter { it.isDeposit }.sumOf { it.amount.coerceAtLeast(0L) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
 
     val filteredExpense: StateFlow<Long> = filteredTransactions.map { list ->
-        list.filter { !it.isDeposit }.sumOf { it.amount }
+        list.filter { !it.isDeposit }.sumOf { it.amount.coerceAtLeast(0L) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
 
-    // Per-Bank Financial Summaries ("به تفکیک نام بانک")
+    // Unfiltered Per-Bank Summaries for Dashboard (always matches Dashboard hero totals)
+    val allBankSummaries: StateFlow<List<BankSummary>> = combine(
+        allTransactions,
+        allCards
+    ) { txList, cards ->
+        val bankNames = (txList.map { it.bankName } + cards.map { it.bankName })
+            .map { it.trim() }
+            .filter { it.isNotBlank() && it != "نامشخص" }
+            .distinct()
+
+        bankNames.map { bank ->
+            val bankTxs = txList.filter { it.bankName == bank }
+            val bankCards = cards.filter { it.bankName == bank }
+            BankSummary(
+                bankName = bank,
+                totalIncome = bankTxs.filter { it.isDeposit }.sumOf { it.amount.coerceAtLeast(0L) },
+                totalExpense = bankTxs.filter { !it.isDeposit }.sumOf { it.amount.coerceAtLeast(0L) },
+                totalBalance = bankCards.sumOf { it.currentBalance },
+                accountCount = bankCards.size,
+                transactionCount = bankTxs.size
+            )
+        }.sortedByDescending { it.totalBalance + it.totalIncome + it.totalExpense }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // Filtered Per-Bank Financial Summaries ("به تفکیک نام بانک")
     val bankSummaries: StateFlow<List<BankSummary>> = combine(
         filteredTransactions,
         allCards
@@ -155,8 +187,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val bankCards = cards.filter { it.bankName == bank }
             BankSummary(
                 bankName = bank,
-                totalIncome = bankTxs.filter { it.isDeposit }.sumOf { it.amount },
-                totalExpense = bankTxs.filter { !it.isDeposit }.sumOf { it.amount },
+                totalIncome = bankTxs.filter { it.isDeposit }.sumOf { it.amount.coerceAtLeast(0L) },
+                totalExpense = bankTxs.filter { !it.isDeposit }.sumOf { it.amount.coerceAtLeast(0L) },
                 totalBalance = bankCards.sumOf { it.currentBalance },
                 accountCount = bankCards.size,
                 transactionCount = bankTxs.size
@@ -167,7 +199,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Category Breakdown summaries for Charts
     val categorySummaries: StateFlow<List<CategorySummary>> = filteredTransactions.map { list ->
         val expenseList = list.filter { !it.isDeposit }
-        val totalExp = expenseList.sumOf { it.amount }.coerceAtLeast(1L)
+        val totalExp = expenseList.sumOf { it.amount.coerceAtLeast(0L) }.coerceAtLeast(1L)
 
         val groups = expenseList.groupBy { it.category }
         val colorMap = mapOf(
@@ -179,7 +211,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
 
         groups.map { (cat, items) ->
-            val sum = items.sumOf { it.amount }
+            val sum = items.sumOf { it.amount.coerceAtLeast(0L) }
             val pct = (sum.toFloat() / totalExp) * 100f
             CategorySummary(
                 category = cat,
@@ -223,11 +255,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val reportIncome: StateFlow<Long> = reportTransactions.map { list ->
-        list.filter { it.isDeposit }.sumOf { it.amount }
+        list.filter { it.isDeposit }.sumOf { it.amount.coerceAtLeast(0L) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
 
     val reportExpense: StateFlow<Long> = reportTransactions.map { list ->
-        list.filter { !it.isDeposit }.sumOf { it.amount }
+        list.filter { !it.isDeposit }.sumOf { it.amount.coerceAtLeast(0L) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
 
     val reportHourlyBuckets: StateFlow<List<HourlyFinancialBucket>> = reportTransactions.map { list ->
@@ -252,8 +284,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val bankCards = cards.filter { it.bankName == bank }
             BankSummary(
                 bankName = bank,
-                totalIncome = bankTxs.filter { it.isDeposit }.sumOf { it.amount },
-                totalExpense = bankTxs.filter { !it.isDeposit }.sumOf { it.amount },
+                totalIncome = bankTxs.filter { it.isDeposit }.sumOf { it.amount.coerceAtLeast(0L) },
+                totalExpense = bankTxs.filter { !it.isDeposit }.sumOf { it.amount.coerceAtLeast(0L) },
                 totalBalance = bankCards.sumOf { it.currentBalance },
                 accountCount = bankCards.size,
                 transactionCount = bankTxs.size
@@ -263,7 +295,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val reportCategorySummaries: StateFlow<List<CategorySummary>> = reportTransactions.map { list ->
         val expenseList = list.filter { !it.isDeposit }
-        val totalExp = expenseList.sumOf { it.amount }.coerceAtLeast(1L)
+        val totalExp = expenseList.sumOf { it.amount.coerceAtLeast(0L) }.coerceAtLeast(1L)
 
         val groups = expenseList.groupBy { it.category }
         val colorMap = mapOf(
@@ -275,7 +307,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
 
         groups.map { (cat, items) ->
-            val sum = items.sumOf { it.amount }
+            val sum = items.sumOf { it.amount.coerceAtLeast(0L) }
             val pct = (sum.toFloat() / totalExp) * 100f
             CategorySummary(
                 category = cat,
@@ -315,8 +347,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 bankName = result.bankName,
                 cardNumber = result.cardNumber,
                 type = result.type,
-                amount = result.amountTomans,
-                balance = result.balanceTomans,
+                amount = result.amountRials,
+                balance = result.balanceRials,
                 category = result.category,
                 description = result.description,
                 timestamp = result.timestamp,
@@ -326,9 +358,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             transactionDao.insert(transaction)
 
-            // Update or create card with current balance
-            syncCardBalance(result.bankName, result.cardNumber, result.balanceTomans, result.timestamp)
+            // Update or create card with current balance (in Rials)
+            syncCardBalance(result.bankName, result.cardNumber, result.balanceRials, result.timestamp)
 
+            val templateSmsIsRial = !result.isTomanConverted
             if (saveAsTemplate && result.rawSms.isNotBlank()) {
                 val existingTemplate = templateDao.getTemplateByBank(result.bankName)
                 if (existingTemplate != null) {
@@ -339,7 +372,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             cardIdentifier = result.cardNumber,
                             typePattern = if (result.rawSms.contains("-") || result.rawSms.contains("+")) "SIGN_INDICATOR" else "KEYWORD",
                             defaultCategory = result.category,
-                            isRial = result.isRialConverted
+                            isRial = templateSmsIsRial
                         )
                     )
                 } else {
@@ -351,7 +384,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             cardIdentifier = result.cardNumber,
                             typePattern = if (result.rawSms.contains("-") || result.rawSms.contains("+")) "SIGN_INDICATOR" else "KEYWORD",
                             defaultCategory = result.category,
-                            isRial = result.isRialConverted
+                            isRial = templateSmsIsRial
                         )
                     )
                 }
@@ -369,8 +402,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             val updated = template.copy(isRial = !template.isRial)
             templateDao.update(updated)
-            val unitName = if (updated.isRial) "ریال (تقسیم بر ۱۰)" else "تومان (مستقیم)"
-            _userMessage.emit("واحد مبالغ ${template.bankName} به $unitName تغییر یافت")
+            val unitName = if (updated.isRial) "ریال (عدد مستقیم)" else "تومان (تبدیل خودکار ×۱۰ به ریال)"
+            _userMessage.emit("واحد پیامک‌های ${template.bankName} به $unitName تغییر یافت")
         }
     }
 
@@ -401,8 +434,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 bankName = result.bankName,
                 cardNumber = result.cardNumber,
                 type = result.type,
-                amount = result.amountTomans,
-                balance = result.balanceTomans,
+                amount = result.amountRials,
+                balance = result.balanceRials,
                 category = result.category,
                 description = result.description,
                 timestamp = result.timestamp,
@@ -412,8 +445,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             transactionDao.insert(transaction)
 
-            // Update or create card with current balance
-            syncCardBalance(result.bankName, result.cardNumber, result.balanceTomans, result.timestamp)
+            // Update or create card with current balance (in Rials)
+            syncCardBalance(result.bankName, result.cardNumber, result.balanceRials, result.timestamp)
 
             _userMessage.emit("تراکنش و مانده حساب با موفقیت ثبت شد")
             smsInput.value = ""
@@ -434,8 +467,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     bankName = result.bankName,
                     cardNumber = result.cardNumber,
                     type = result.type,
-                    amount = result.amountTomans,
-                    balance = result.balanceTomans,
+                    amount = result.amountRials,
+                    balance = result.balanceRials,
                     category = result.category,
                     description = result.description,
                     timestamp = result.timestamp,
@@ -446,9 +479,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             transactionDao.insertAll(transactions)
 
-            // Update card balances and cards chronologically
+            // Update card balances and cards chronologically (in Rials)
             validItems.sortedBy { it.timestamp }.forEach { res ->
-                syncCardBalance(res.bankName, res.cardNumber, res.balanceTomans, res.timestamp)
+                syncCardBalance(res.bankName, res.cardNumber, res.balanceRials, res.timestamp)
             }
 
             _userMessage.emit("${transactions.size} تراکنش و مانده‌های حساب ثبت شدند")
@@ -463,7 +496,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val card = cards.find { it.id == cardId }
             if (card != null) {
                 cardDao.update(card.copy(currentBalance = newBalance))
-                _userMessage.emit("مانده حساب ${card.bankName} به ${NumberFormatUtils.formatWithCommas(newBalance)} تومان بروزرسانی شد")
+                _userMessage.emit("مانده حساب ${card.bankName} به ${NumberFormatUtils.formatWithCommas(newBalance)} ریال بروزرسانی شد")
             }
         }
     }
@@ -518,8 +551,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun syncCardBalance(bankName: String, cardNumber: String, balanceTomans: Long?, txTimestamp: Long = System.currentTimeMillis()) {
-        SmsImportManager.syncCardBalanceSafely(db, bankName, cardNumber, balanceTomans, txTimestamp)
+    private suspend fun syncCardBalance(bankName: String, cardNumber: String, balanceRials: Long?, txTimestamp: Long = System.currentTimeMillis()) {
+        SmsImportManager.syncCardBalanceSafely(db, bankName, cardNumber, balanceRials, txTimestamp)
     }
 
     fun updateTransaction(transaction: Transaction) {
@@ -654,7 +687,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             updateState.value = AppUpdateState.Checking
-            val result = GitHubUpdateManager.checkLatestRelease(repo)
+            val result = GitHubUpdateManager.checkLatestRelease(
+                repoSlug = repo,
+                installedSigningSha256 = installedSigningSha256
+            )
             updateState.value = result
             if (result is AppUpdateState.UpdateAvailable) {
                 isUpdateBannerDismissed.value = false
@@ -715,8 +751,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 bankName = "بانک مهر",
                 cardNumber = "300361963447",
                 type = "WITHDRAWAL",
-                amount = 115000L,
-                balance = 569016L,
+                amount = 1150000L,
+                balance = 5690168L,
                 category = "هزینه",
                 description = "برداشت از حساب بانک مهر",
                 timestamp = JalaliCalendar.parseShamsiToTimestamp("1405/08/24", "17:38") ?: System.currentTimeMillis(),
@@ -728,8 +764,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 bankName = "بانک مهر",
                 cardNumber = "300354736321",
                 type = "WITHDRAWAL",
-                amount = 200000L,
-                balance = 5194601L,
+                amount = 2000000L,
+                balance = 51946011L,
                 category = "هزینه",
                 description = "برداشت از حساب بانک مهر",
                 timestamp = JalaliCalendar.parseShamsiToTimestamp("1405/08/23", "20:04") ?: System.currentTimeMillis(),
@@ -741,8 +777,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 bankName = "بانک ملت",
                 cardNumber = "1256573706",
                 type = "DEPOSIT",
-                amount = 1462L,
-                balance = 407101L,
+                amount = 14625L,
+                balance = 4071016L,
                 category = "درآمد",
                 description = "واریز به حساب بانک ملت",
                 timestamp = JalaliCalendar.parseShamsiToTimestamp("1405/08/20", "08:43") ?: System.currentTimeMillis(),
@@ -754,8 +790,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 bankName = "بانک رفاه",
                 cardNumber = "70832304",
                 type = "DEPOSIT",
-                amount = 326800L,
-                balance = 647815L,
+                amount = 3268000L,
+                balance = 6478153L,
                 category = "درآمد",
                 description = "واریز پایا - بانک رفاه",
                 timestamp = JalaliCalendar.parseShamsiToTimestamp("1405/08/24", "13:14") ?: System.currentTimeMillis(),
@@ -769,10 +805,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (cardDao.getAllCardsSync().isEmpty()) {
             cardDao.insertAll(
                 listOf(
-                    BankCard(bankName = "بانک مهر", cardNumber = "300361963447", cardTitle = "حساب مهر ۱", colorHex = "#047857", currentBalance = 569016L),
-                    BankCard(bankName = "بانک مهر", cardNumber = "300354736321", cardTitle = "حساب مهر ۲", colorHex = "#065F46", currentBalance = 5194601L),
-                    BankCard(bankName = "بانک ملت", cardNumber = "1256573706", cardTitle = "حساب بانک ملت", colorHex = "#991B1B", currentBalance = 407101L),
-                    BankCard(bankName = "بانک رفاه", cardNumber = "70832304", cardTitle = "حساب بانک رفاه", colorHex = "#1E3A8A", currentBalance = 647815L)
+                    BankCard(bankName = "بانک مهر", cardNumber = "300361963447", cardTitle = "حساب مهر ۱", colorHex = "#047857", currentBalance = 5690168L),
+                    BankCard(bankName = "بانک مهر", cardNumber = "300354736321", cardTitle = "حساب مهر ۲", colorHex = "#065F46", currentBalance = 51946011L),
+                    BankCard(bankName = "بانک ملت", cardNumber = "1256573706", cardTitle = "حساب بانک ملت", colorHex = "#991B1B", currentBalance = 4071016L),
+                    BankCard(bankName = "بانک رفاه", cardNumber = "70832304", cardTitle = "حساب بانک رفاه", colorHex = "#1E3A8A", currentBalance = 6478153L)
                 )
             )
         }

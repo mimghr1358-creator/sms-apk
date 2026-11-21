@@ -20,7 +20,7 @@ object ExcelExporter {
     fun generateCsvContent(transactions: List<Transaction>): String {
         val sb = StringBuilder()
         // Headers
-        sb.append("ردیف,شناسه,تاریخ شمسی,ساعت,نام بانک,شماره کارت/حساب,نوع تراکنش,مبلغ (تومان),دسته‌بندی,مانده پس از تراکنش (تومان),توضیحات / بابت,متن خام پیامک\n")
+        sb.append("ردیف,شناسه,تاریخ شمسی,ساعت,نام بانک,شماره کارت/حساب,نوع تراکنش,مبلغ (ریال),دسته‌بندی,مانده پس از تراکنش (ریال),توضیحات / بابت,متن خام پیامک\n")
 
         transactions.forEachIndexed { index, t ->
             val rowNum = index + 1

@@ -128,7 +128,7 @@ fun CategoryDonutChart(
                         )
                     )
                     Text(
-                        text = "تومان",
+                        text = "ریال",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -170,7 +170,7 @@ fun CategoryDonutChart(
                         }
 
                         Text(
-                            text = "${NumberFormatUtils.formatWithCommas(item.totalAmount)} تومان",
+                            text = "${NumberFormatUtils.formatWithCommas(item.totalAmount)} ریال",
                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
                         )
                     }
@@ -267,7 +267,7 @@ fun IncomeExpenseBarChart(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = "${NumberFormatUtils.formatWithCommas(income)} تومان",
+                            text = "${NumberFormatUtils.formatWithCommas(income)} ریال",
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontWeight = FontWeight.Bold,
                                 color = ColorIncome,
@@ -295,7 +295,7 @@ fun IncomeExpenseBarChart(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = "${NumberFormatUtils.formatWithCommas(expense)} تومان",
+                            text = "${NumberFormatUtils.formatWithCommas(expense)} ریال",
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontWeight = FontWeight.Bold,
                                 color = ColorExpense,
@@ -323,7 +323,7 @@ fun IncomeExpenseBarChart(
                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
                 )
                 Text(
-                    text = "${if (net >= 0) "+" else ""}${NumberFormatUtils.formatWithCommas(net)} تومان",
+                    text = "${if (net >= 0) "+" else ""}${NumberFormatUtils.formatWithCommas(net)} ریال",
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontWeight = FontWeight.Bold,
                         color = netColor

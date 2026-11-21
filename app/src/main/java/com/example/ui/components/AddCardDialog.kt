@@ -107,8 +107,8 @@ fun AddCardDialog(
                 OutlinedTextField(
                     value = balanceText,
                     onValueChange = { balanceText = it },
-                    label = { Text("موجودی اولیه (تومان)") },
-                    placeholder = { Text("مثال: 5000000") },
+                    label = { Text("موجودی اولیه (ریال)") },
+                    placeholder = { Text("مثال: 50000000") },
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth().testTag("card_balance_input")
                 )

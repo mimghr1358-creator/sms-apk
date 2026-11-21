@@ -106,7 +106,7 @@ fun TransactionDetailDialog(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "${if (isDeposit) "+" else "-"}${NumberFormatUtils.formatWithCommas(previewAmount)} تومان",
+                            text = "${if (isDeposit) "+" else "-"}${NumberFormatUtils.formatWithCommas(previewAmount)} ریال",
                             style = MaterialTheme.typography.headlineSmall.copy(
                                 fontWeight = FontWeight.Bold,
                                 color = if (isDeposit) ColorIncome else ColorExpense
@@ -115,7 +115,7 @@ fun TransactionDetailDialog(
                         if (previewBalance != null) {
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "مانده حساب: ${NumberFormatUtils.formatWithCommas(previewBalance)} تومان",
+                                text = "مانده حساب: ${NumberFormatUtils.formatWithCommas(previewBalance)} ریال",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -130,7 +130,10 @@ fun TransactionDetailDialog(
                 ) {
                     FilterChip(
                         selected = !isDeposit,
-                        onClick = { isDeposit = false },
+                        onClick = {
+                            isDeposit = false
+                            if (selectedCategory == "درآمد") selectedCategory = "هزینه"
+                        },
                         label = { Text("برداشت (-)", fontWeight = FontWeight.Bold) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = ColorExpense.copy(alpha = 0.15f),
@@ -140,7 +143,10 @@ fun TransactionDetailDialog(
                     )
                     FilterChip(
                         selected = isDeposit,
-                        onClick = { isDeposit = true },
+                        onClick = {
+                            isDeposit = true
+                            if (selectedCategory == "هزینه" || selectedCategory == "خرید") selectedCategory = "درآمد"
+                        },
                         label = { Text("واریز (+)", fontWeight = FontWeight.Bold) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = ColorIncome.copy(alpha = 0.15f),
@@ -190,7 +196,7 @@ fun TransactionDetailDialog(
                     OutlinedTextField(
                         value = amountText,
                         onValueChange = { amountText = it },
-                        label = { Text("مبلغ (تومان)") },
+                        label = { Text("مبلغ (ریال)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f).testTag("edit_tx_amount_input")
@@ -198,7 +204,7 @@ fun TransactionDetailDialog(
                     OutlinedTextField(
                         value = balanceText,
                         onValueChange = { balanceText = it },
-                        label = { Text("مانده (تومان)") },
+                        label = { Text("مانده (ریال)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f).testTag("edit_tx_balance_input")
@@ -262,6 +268,8 @@ fun TransactionDetailDialog(
                                 text = { Text(cat) },
                                 onClick = {
                                     selectedCategory = cat
+                                    if (cat == "درآمد") isDeposit = true
+                                    else if (cat == "هزینه" || cat == "خرید") isDeposit = false
                                     showCategoryDropdown = false
                                 }
                             )

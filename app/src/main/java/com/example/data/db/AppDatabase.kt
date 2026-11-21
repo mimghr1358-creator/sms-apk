@@ -77,6 +77,8 @@ abstract class AppDatabase : RoomDatabase() {
                     .addCallback(object : Callback() {
                         override fun onCreate(db: SupportSQLiteDatabase) {
                             super.onCreate(db)
+                            // Fresh database already seeds balances in Rials; skip legacy Toman migration.
+                            RialCurrencyMigrator.markMigrated(context.applicationContext)
                             CoroutineScope(Dispatchers.IO).launch {
                                 getInstance(context).populateDefaults()
                             }
@@ -125,28 +127,28 @@ abstract class AppDatabase : RoomDatabase() {
                 cardNumber = "300361963447",
                 cardTitle = "حساب مهر ۱",
                 colorHex = "#047857",
-                currentBalance = 569016L
+                currentBalance = 5690168L
             ),
             BankCard(
                 bankName = "بانک مهر",
                 cardNumber = "300354736321",
                 cardTitle = "حساب مهر ۲",
                 colorHex = "#065F46",
-                currentBalance = 5194601L
+                currentBalance = 51946011L
             ),
             BankCard(
                 bankName = "بانک ملت",
                 cardNumber = "1256573706",
                 cardTitle = "حساب بانک ملت",
                 colorHex = "#B91C1C",
-                currentBalance = 407101L
+                currentBalance = 4071016L
             ),
             BankCard(
                 bankName = "بانک رفاه",
                 cardNumber = "70832304",
                 cardTitle = "حساب بانک رفاه",
                 colorHex = "#1E3A8A",
-                currentBalance = 647815L
+                currentBalance = 6478153L
             )
         )
         bankCardDao().insertAll(defaultCards)

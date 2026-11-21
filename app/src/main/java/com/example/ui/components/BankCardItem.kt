@@ -199,7 +199,7 @@ fun BankCardItem(
                                 )
                             )
                             Text(
-                                text = "تومان",
+                                text = "ریال",
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     color = Color.White.copy(alpha = 0.8f),
                                     fontSize = 11.sp

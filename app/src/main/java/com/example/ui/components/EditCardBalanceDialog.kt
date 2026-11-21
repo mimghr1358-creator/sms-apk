@@ -89,7 +89,7 @@ fun EditCardBalanceDialog(
                 HorizontalDivider()
 
                 Text(
-                    text = "مانده فعلی این حساب یا کارت را به تومان وارد کنید. با ثبت هر پیامک جدید نیز مانده به صورت خودکار بروزرسانی می‌شود.",
+                    text = "مانده فعلی این حساب یا کارت را به ریال وارد کنید. با ثبت هر پیامک جدید نیز مانده به صورت خودکار بروزرسانی می‌شود.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -98,13 +98,13 @@ fun EditCardBalanceDialog(
                 OutlinedTextField(
                     value = balanceText,
                     onValueChange = { balanceText = it },
-                    label = { Text("موجودی مانده (تومان)") },
-                    placeholder = { Text("مثال: ۴۵۰۰۰۰۰۰") },
+                    label = { Text("موجودی مانده (ریال)") },
+                    placeholder = { Text("مثال: ۴۵۰۰۰۰۰۰۰") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     supportingText = {
                         val num = NumberFormatUtils.extractCleanNumber(balanceText) ?: 0L
                         Text(
-                            text = "معادل: ${NumberFormatUtils.formatWithCommas(num)} تومان (${NumberFormatUtils.formatWithCommas(num * 10L)} ریال)",
+                            text = "معادل: ${NumberFormatUtils.formatWithCommas(num)} ریال (${NumberFormatUtils.formatWithCommas(num / 10L)} تومان)",
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.Medium
                         )
@@ -117,7 +117,7 @@ fun EditCardBalanceDialog(
 
                 // Quick Increment Chips
                 Text(
-                    text = "افزایش / تنظیم سریع:",
+                    text = "افزایش / تنظیم سریع (ریال):",
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
                 )
                 Row(
@@ -129,9 +129,9 @@ fun EditCardBalanceDialog(
                     listOf(
                         "صفر" to 0L,
                         "+۱ میلیون" to 1_000_000L,
-                        "+۵ میلیون" to 5_000_000L,
                         "+۱۰ میلیون" to 10_000_000L,
-                        "+۵۰ میلیون" to 50_000_000L
+                        "+۵۰ میلیون" to 50_000_000L,
+                        "+۱۰۰ میلیون" to 100_000_000L
                     ).forEach { (label, addAmount) ->
                         SuggestionChip(
                             onClick = {

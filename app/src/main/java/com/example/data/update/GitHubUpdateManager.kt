@@ -2,7 +2,9 @@ package com.example.data.update
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import com.example.BuildConfig
 import com.squareup.moshi.Json
 import com.squareup.moshi.JsonClass
@@ -12,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 sealed class AppUpdateState {
@@ -29,7 +32,9 @@ sealed class AppUpdateState {
         val latestVersionCode: Int?,
         val downloadUrl: String,
         val releaseUrl: String,
-        val releaseNotes: String
+        val releaseNotes: String,
+        val remoteSigningSha256: String? = null,
+        val isSignatureCompatible: Boolean? = null
     ) : AppUpdateState()
 
     data class Error(val message: String) : AppUpdateState()
@@ -84,6 +89,66 @@ object GitHubUpdateManager {
         return normalized
     }
 
+    fun getInstalledSigningSha256(context: Context): String? {
+        return try {
+            val pm = context.packageManager
+            val certBytes: ByteArray? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val info = pm.getPackageInfo(
+                    context.packageName,
+                    PackageManager.GET_SIGNING_CERTIFICATES
+                )
+                val signingInfo = info.signingInfo
+                val sigs = if (signingInfo != null) {
+                    if (signingInfo.hasMultipleSigners()) {
+                        signingInfo.apkContentsSigners
+                    } else {
+                        signingInfo.signingCertificateHistory
+                    }
+                } else {
+                    null
+                }
+                sigs?.firstOrNull()?.toByteArray()
+            } else {
+                @Suppress("DEPRECATION")
+                val info = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
+                @Suppress("DEPRECATION")
+                info.signatures?.firstOrNull()?.toByteArray()
+            }
+            if (certBytes == null) return null
+            val digest = MessageDigest.getInstance("SHA-256").digest(certBytes)
+            digest.joinToString(":") { byte -> "%02X".format(byte) }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun normalizeSha256(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        val hex = raw.replace(Regex("[^0-9A-Fa-f]"), "").uppercase()
+        if (hex.length != 64) return null
+        return hex.chunked(2).joinToString(":")
+    }
+
+    fun shortFingerprint(sha256: String?): String {
+        val normalized = normalizeSha256(sha256) ?: return "نامشخص"
+        val pairs = normalized.split(":")
+        if (pairs.size < 8) return normalized
+        return "${pairs.take(4).joinToString(":")} ... ${pairs.takeLast(3).joinToString(":")}"
+    }
+
+    fun parseRemoteSigningSha256(body: String?): String? {
+        if (body.isNullOrBlank()) return null
+        val match = Regex("(?i)signing\\s*sha-?256\\**\\s*[:=]\\s*[`*]*([0-9A-Fa-f:]{64,95})").find(body)
+            ?: return null
+        return normalizeSha256(match.groupValues[1])
+    }
+
+    fun isSignatureCompatible(installedSha256: String?, remoteSha256: String?): Boolean? {
+        val installed = normalizeSha256(installedSha256) ?: return null
+        val remote = normalizeSha256(remoteSha256) ?: return null
+        return installed == remote
+    }
+
     /**
      * Normalizes either "owner/repo" or full GitHub URLs into "owner/repo".
      */
@@ -108,8 +173,8 @@ object GitHubUpdateManager {
     fun parseRemoteVersionCode(tagName: String, releaseName: String?, body: String?): Int? {
         val combinedText = listOfNotNull(body, releaseName, tagName).joinToString("\n")
 
-        // 1. Explicit "Version Code: 105" or "**Version Code**: 105"
-        val explicitCode = Regex("(?i)version\\s*code\\**\\s*[:=]\\s*\\**(\\d+)").find(combinedText)
+        // 1. Explicit "Version Code: 1051" or "**Version Code**: 1051"
+        val explicitCode = Regex("(?i)version\\s*code\\**\\s*[:=]\\s*[`*]*(\\d+)").find(combinedText)
         if (explicitCode != null) {
             return explicitCode.groupValues[1].toIntOrNull()
         }
@@ -121,15 +186,19 @@ object GitHubUpdateManager {
             if (run != null && run > 0) return 100 + run
         }
 
-        // 3. Semver-like tag "v1.2.<run>"
-        val semverPatch = Regex("^v?\\d+\\.\\d+\\.(\\d+)").find(tagName.trim())
-        if (semverPatch != null) {
-            val run = semverPatch.groupValues[1].toIntOrNull()
-            if (run != null && run > 0) return 100 + run
+        // 3. Semver-like tag "v1.3.<run>" or "v1.2.<run>"
+        val semverMatch = Regex("^v?(\\d+)\\.(\\d+)\\.(\\d+)").find(tagName.trim())
+        if (semverMatch != null) {
+            val major = semverMatch.groupValues[1].toIntOrNull() ?: 1
+            val minor = semverMatch.groupValues[2].toIntOrNull() ?: 0
+            val run = semverMatch.groupValues[3].toIntOrNull()
+            if (run != null && run > 0) {
+                return if (major > 1 || minor >= 3) 1000 + (run * 10) + 1 else 100 + run
+            }
         }
 
         // 4. "Build #<run>" or "Run Number: <run>"
-        val buildNum = Regex("(?i)(?:build\\s*#|run\\s*number\\**\\s*[:=]\\s*\\**)(\\d+)").find(combinedText)
+        val buildNum = Regex("(?i)(?:build\\s*#|run\\s*number\\**\\s*[:=]\\s*[`*]*)(\\d+)").find(combinedText)
         if (buildNum != null) {
             val run = buildNum.groupValues[1].toIntOrNull()
             if (run != null && run > 0) return 100 + run
@@ -165,7 +234,8 @@ object GitHubUpdateManager {
     fun parseLatestReleaseJson(
         jsonBody: String,
         currentVersionCode: Int = BuildConfig.VERSION_CODE,
-        currentVersionName: String = BuildConfig.VERSION_NAME
+        currentVersionName: String = BuildConfig.VERSION_NAME,
+        installedSigningSha256: String? = null
     ): AppUpdateState {
         return try {
             val adapter = moshi.adapter(GitHubReleaseDto::class.java)
@@ -177,6 +247,8 @@ object GitHubUpdateManager {
             }
             val downloadUrl = apkAsset?.browserDownloadUrl?.ifBlank { release.htmlUrl } ?: release.htmlUrl
             val remoteVersionCode = parseRemoteVersionCode(release.tagName, release.name, release.body)
+            val remoteSha256 = parseRemoteSigningSha256(release.body)
+            val compatible = isSignatureCompatible(installedSigningSha256, remoteSha256)
             val displayVersion = release.tagName.trim().removePrefix("v").ifBlank {
                 release.name?.trim().orEmpty().ifBlank { "جدید" }
             }
@@ -196,7 +268,9 @@ object GitHubUpdateManager {
                     latestVersionCode = remoteVersionCode,
                     downloadUrl = downloadUrl,
                     releaseUrl = release.htmlUrl,
-                    releaseNotes = summaryNotes
+                    releaseNotes = summaryNotes,
+                    remoteSigningSha256 = remoteSha256,
+                    isSignatureCompatible = compatible
                 )
             } else {
                 AppUpdateState.UpToDate(
@@ -213,7 +287,8 @@ object GitHubUpdateManager {
     suspend fun checkLatestRelease(
         repoSlug: String,
         currentVersionCode: Int = BuildConfig.VERSION_CODE,
-        currentVersionName: String = BuildConfig.VERSION_NAME
+        currentVersionName: String = BuildConfig.VERSION_NAME,
+        installedSigningSha256: String? = null
     ): AppUpdateState = withContext(Dispatchers.IO) {
         val cleanRepo = normalizeRepoSlug(repoSlug)
         if (cleanRepo.isBlank()) {
@@ -232,7 +307,12 @@ object GitHubUpdateManager {
                 when (response.code) {
                     200 -> {
                         val bodyStr = response.body?.string().orEmpty()
-                        parseLatestReleaseJson(bodyStr, currentVersionCode, currentVersionName)
+                        parseLatestReleaseJson(
+                            jsonBody = bodyStr,
+                            currentVersionCode = currentVersionCode,
+                            currentVersionName = currentVersionName,
+                            installedSigningSha256 = installedSigningSha256
+                        )
                     }
                     404 -> AppUpdateState.Error("انتشاری (Release) در مخزن $cleanRepo یافت نشد یا مخزن خصوصی است")
                     403 -> AppUpdateState.Error("محدودیت موقت درخواست به گیتهاب؛ کمی بعد دوباره تلاش کنید")

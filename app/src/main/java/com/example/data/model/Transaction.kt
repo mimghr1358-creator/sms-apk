@@ -19,15 +19,15 @@ data class Transaction(
     val bankName: String,
     val cardNumber: String,
     val type: String, // "DEPOSIT" (واریز) or "WITHDRAWAL" (برداشت)
-    val amount: Long, // in Tomans
-    val balance: Long? = null, // in Tomans
+    val amount: Long, // in Rials
+    val balance: Long? = null, // in Rials
     val category: String, // "درآمد", "هزینه", "خرید", "انتقال", "سایر"
     val description: String,
     val timestamp: Long,
-    val shamsiDate: String, // e.g. "1403/08/21"
+    val shamsiDate: String, // e.g. "1405/08/24"
     val timeString: String, // e.g. "14:32"
     val rawSms: String = ""
 ) {
     val isDeposit: Boolean
-        get() = type == "DEPOSIT" || type == "واریز"
+        get() = type.trim().equals("DEPOSIT", ignoreCase = true) || type.trim() == "واریز"
 }

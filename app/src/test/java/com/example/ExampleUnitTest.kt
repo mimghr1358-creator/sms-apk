@@ -44,8 +44,9 @@ class ExampleUnitTest {
         assertEquals("بانک ملت", parsed.bankName)
         assertEquals("1234", parsed.cardNumber)
         assertEquals("WITHDRAWAL", parsed.type)
-        assertEquals(45000L, parsed.amountTomans) // 450,000 Rials = 45,000 Tomans
-        assertEquals(1235000L, parsed.balanceTomans)
+        assertEquals(450000L, parsed.amountRials) // 450,000 Rials preserved exactly
+        assertEquals(12350000L, parsed.balanceRials)
+        assertFalse(parsed.isTomanConverted)
         assertEquals("خرید", parsed.category)
         assertTrue(parsed.description.contains("افق کوروش"))
     }
@@ -66,7 +67,8 @@ class ExampleUnitTest {
         assertEquals("بانک ملی", parsed.bankName)
         assertEquals("5678", parsed.cardNumber)
         assertEquals("DEPOSIT", parsed.type)
-        assertEquals(2850000L, parsed.amountTomans)
+        assertEquals(28500000L, parsed.amountRials)
+        assertEquals(35200000L, parsed.balanceRials)
         assertEquals("درآمد", parsed.category)
     }
 
@@ -82,7 +84,8 @@ class ExampleUnitTest {
         val parsed = BankSmsParser.parse(sms)
         assertTrue(parsed.isValid)
         assertEquals("بلوبانک", parsed.bankName)
-        assertEquals(120000L, parsed.amountTomans) // Toman preserved
+        assertEquals(1200000L, parsed.amountRials) // 120,000 Tomans -> 1,200,000 Rials
+        assertTrue(parsed.isTomanConverted)
         assertEquals("انتقال", parsed.category)
     }
 
@@ -97,7 +100,8 @@ class ExampleUnitTest {
 
         val parsed = BankSmsParser.parse(sms)
         assertTrue(parsed.isValid)
-        assertEquals(15000L, parsed.amountTomans)
+        assertEquals(150000L, parsed.amountRials) // 15,000 Tomans -> 150,000 Rials
+        assertTrue(parsed.isTomanConverted)
         // Since it has "کارمزد", it categorizes as هزینه
         assertTrue(parsed.category == "هزینه" || parsed.category == "سایر")
     }
@@ -123,6 +127,7 @@ class ExampleUnitTest {
 
         val csv = ExcelExporter.generateCsvContent(txList)
         assertTrue(csv.contains("ردیف,شناسه,تاریخ شمسی"))
+        assertTrue(csv.contains("مبلغ (ریال)"))
         assertTrue(csv.contains("بانک ملت"))
         assertTrue(csv.contains("خرید"))
         assertTrue(csv.contains("45000"))
@@ -143,8 +148,8 @@ class ExampleUnitTest {
         assertEquals("300361963447", parsed.cardNumber)
         assertEquals("WITHDRAWAL", parsed.type)
         assertEquals(1150000L, parsed.originalAmount)
-        assertEquals(115000L, parsed.amountTomans)
-        assertEquals(569016L, parsed.balanceTomans)
+        assertEquals(1150000L, parsed.amountRials)
+        assertEquals(5690168L, parsed.balanceRials)
         assertEquals("1405/08/24", parsed.shamsiDate)
         assertEquals("17:38", parsed.timeString)
         assertEquals("هزینه", parsed.category)
@@ -165,8 +170,8 @@ class ExampleUnitTest {
         assertEquals("300354736321", parsed.cardNumber)
         assertEquals("WITHDRAWAL", parsed.type)
         assertEquals(2000000L, parsed.originalAmount)
-        assertEquals(200000L, parsed.amountTomans)
-        assertEquals(5194601L, parsed.balanceTomans)
+        assertEquals(2000000L, parsed.amountRials)
+        assertEquals(51946011L, parsed.balanceRials)
         assertEquals("1405/08/23", parsed.shamsiDate)
         assertEquals("20:04", parsed.timeString)
     }
@@ -186,8 +191,8 @@ class ExampleUnitTest {
         assertEquals("1256573706", parsed.cardNumber)
         assertEquals("DEPOSIT", parsed.type)
         assertEquals(14625L, parsed.originalAmount)
-        assertEquals(1462L, parsed.amountTomans)
-        assertEquals(407101L, parsed.balanceTomans)
+        assertEquals(14625L, parsed.amountRials)
+        assertEquals(4071016L, parsed.balanceRials)
         assertEquals("1405/08/20", parsed.shamsiDate)
         assertEquals("08:43", parsed.timeString)
         assertEquals("درآمد", parsed.category)
@@ -208,8 +213,8 @@ class ExampleUnitTest {
         assertEquals("70832304", parsed.cardNumber)
         assertEquals("DEPOSIT", parsed.type)
         assertEquals(3268000L, parsed.originalAmount)
-        assertEquals(326800L, parsed.amountTomans)
-        assertEquals(647815L, parsed.balanceTomans)
+        assertEquals(3268000L, parsed.amountRials)
+        assertEquals(6478153L, parsed.balanceRials)
         assertTrue(parsed.shamsiDate.endsWith("/08/24"))
         assertEquals("13:14", parsed.timeString)
         assertEquals("درآمد", parsed.category)
@@ -239,9 +244,10 @@ class ExampleUnitTest {
         assertEquals("بانک مهر", parsed.bankName)
         assertEquals("300354736321", parsed.cardNumber)
         assertEquals("WITHDRAWAL", parsed.type)
-        // Since template isRial = false, amounts are kept directly in Tomans
-        assertEquals(50025000L, parsed.amountTomans)
-        assertEquals(76328011L, parsed.balanceTomans)
+        // Since template isRial = false (SMS in Tomans), values are converted ×10 to Rials
+        assertEquals(500250000L, parsed.amountRials)
+        assertEquals(763280110L, parsed.balanceRials)
+        assertTrue(parsed.isTomanConverted)
         assertEquals("1405/08/21", parsed.shamsiDate)
         assertEquals("14:27", parsed.timeString)
     }
@@ -315,8 +321,8 @@ class ExampleUnitTest {
                 bankName = parsed.bankName,
                 cardNumber = parsed.cardNumber,
                 type = parsed.type,
-                amount = parsed.amountTomans,
-                balance = parsed.balanceTomans,
+                amount = parsed.amountRials,
+                balance = parsed.balanceRials,
                 category = parsed.category,
                 description = parsed.description,
                 timestamp = parsed.timestamp,
@@ -487,6 +493,137 @@ class ExampleUnitTest {
             currentVersionName = "1.2.5"
         )
         assertTrue(upToDate is com.example.data.update.AppUpdateState.UpToDate)
+    }
+
+    @Test
+    fun testGitHubReleaseSigningSha256Compatibility() {
+        val mgr = com.example.data.update.GitHubUpdateManager
+        val persistentSha = "B1:89:18:93:4E:DB:20:DC:AF:75:B5:E6:24:E7:86:BD:3C:59:C1:6D:1C:5B:CF:3F:E0:42:C5:09:64:AD:C4:C3"
+        val differentSha = "AA:BB:CC:DD:4E:DB:20:DC:AF:75:B5:E6:24:E7:86:BD:3C:59:C1:6D:1C:5B:CF:3F:E0:42:C5:09:64:AD:C4:C3"
+
+        val releaseJson = """
+            {
+              "tag_name": "v1.3.7",
+              "name": "نسخه 1.3.7 (Build #7)",
+              "html_url": "https://github.com/user/bank-sms/releases/tag/v1.3.7",
+              "body": "### بروزرسانی\n- **Version Name**: 1.3.7\n- **Version Code**: 1071\n- **Signing SHA-256**: $persistentSha",
+              "assets": [
+                {
+                  "name": "bank-sms-v1.3.7.apk",
+                  "browser_download_url": "https://github.com/user/bank-sms/releases/download/v1.3.7/bank-sms-v1.3.7.apk"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val compatibleState = mgr.parseLatestReleaseJson(
+            jsonBody = releaseJson,
+            currentVersionCode = 1061,
+            currentVersionName = "1.3.6",
+            installedSigningSha256 = persistentSha.lowercase()
+        ) as com.example.data.update.AppUpdateState.UpdateAvailable
+        assertEquals(1071, compatibleState.latestVersionCode)
+        assertEquals(persistentSha, compatibleState.remoteSigningSha256)
+        assertEquals(true, compatibleState.isSignatureCompatible)
+
+        val incompatibleState = mgr.parseLatestReleaseJson(
+            jsonBody = releaseJson,
+            currentVersionCode = 105,
+            currentVersionName = "1.2.5",
+            installedSigningSha256 = differentSha
+        ) as com.example.data.update.AppUpdateState.UpdateAvailable
+        assertEquals(false, incompatibleState.isSignatureCompatible)
+    }
+
+    @Test
+    fun testRialCurrencyMigratorRecoversExactRialsAndPreservesAlreadyRial() {
+        val migrator = com.example.data.db.RialCurrencyMigrator
+
+        // Case 1: Legacy truncated Toman record (14,625 Rials was truncated to 1,462 Tomans)
+        val legacyTruncatedTx = Transaction(
+            id = 1L,
+            bankName = "بانک ملت",
+            cardNumber = "1256573706",
+            type = "DEPOSIT",
+            amount = 1462L,
+            balance = 407101L,
+            category = "درآمد",
+            description = "واریز",
+            timestamp = 1700000000000L,
+            shamsiDate = "1405/08/20",
+            timeString = "08:43",
+            rawSms = "حساب1256573706\nواریز14,625\nمانده4,071,016\n05/08/20-08:43"
+        )
+        val migrated1 = migrator.convertLegacyTransactionToRial(legacyTruncatedTx)
+        assertEquals(14625L, migrated1.amount)
+        assertEquals(4071016L, migrated1.balance)
+
+        // Case 2: Record already saved in Rials (should NOT be inflated ×10)
+        val alreadyRialTx = Transaction(
+            id = 2L,
+            bankName = "بانک مهر",
+            cardNumber = "300361963447",
+            type = "WITHDRAWAL",
+            amount = 1150000L,
+            balance = 5690168L,
+            category = "هزینه",
+            description = "برداشت",
+            timestamp = 1700000001000L,
+            shamsiDate = "1405/08/24",
+            timeString = "17:38",
+            rawSms = "300361963447\n1,150,000-\n1405/8/24-17:38\nمانده:5,690,168"
+        )
+        val migrated2 = migrator.convertLegacyTransactionToRial(alreadyRialTx)
+        assertEquals(1150000L, migrated2.amount)
+        assertEquals(5690168L, migrated2.balance)
+
+        // Case 3: Manual record with no rawSms (converted ×10 to Rials)
+        val manualTx = Transaction(
+            id = 3L,
+            bankName = "بانک ملی",
+            cardNumber = "5678",
+            type = "WITHDRAWAL",
+            amount = 250000L,
+            balance = 1000000L,
+            category = "خرید",
+            description = "خرید دستی",
+            timestamp = 1700000002000L,
+            shamsiDate = "1405/08/24",
+            timeString = "19:00",
+            rawSms = ""
+        )
+        val migrated3 = migrator.convertLegacyTransactionToRial(manualTx)
+        assertEquals(2500000L, migrated3.amount)
+        assertEquals(10000000L, migrated3.balance)
+
+        // Case 4: Card balance synced to exact migrated transaction balance (407,101 -> 4,071,016)
+        val legacyCard = com.example.data.model.BankCard(
+            id = 1L,
+            bankName = "بانک ملت",
+            cardNumber = "1256573706",
+            cardTitle = "حساب بانک ملت",
+            colorHex = "#B91C1C",
+            currentBalance = 407101L
+        )
+        val migratedCard = migrator.convertLegacyCardToRial(legacyCard, listOf(migrated1, migrated2, migrated3))
+        assertEquals(4071016L, migratedCard.currentBalance)
+    }
+
+    @Test
+    fun testDepositWithBalanceDashNotMisclassifiedAsExpense() {
+        val sms = """
+            بانک ملت
+            واریز به حساب 1256573706
+            مبلغ: 3,500,000 ریال
+            مانده - 12,450,000
+            1405/08/24-11:20
+        """.trimIndent()
+
+        val parsed = BankSmsParser.parse(sms)
+        assertTrue(parsed.isValid)
+        assertEquals("DEPOSIT", parsed.type)
+        assertEquals(3500000L, parsed.amountRials)
+        assertEquals(12450000L, parsed.balanceRials)
     }
 }
 

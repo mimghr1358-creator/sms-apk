@@ -44,7 +44,7 @@ object BankSmsParser {
                 bankName = "نامشخص",
                 cardNumber = "----",
                 type = "WITHDRAWAL",
-                amountTomans = 0L,
+                amountRials = 0L,
                 category = "سایر",
                 description = "",
                 shamsiDate = JalaliCalendar.now().format(),
@@ -85,24 +85,24 @@ object BankSmsParser {
         val isDeposit = detectIsDeposit(normalized, matchedTemplate)
         val type = if (isDeposit) "DEPOSIT" else "WITHDRAWAL"
 
-        // 4. Detect Amount and Rial/Toman unit (per-bank template controls default unit if saved)
+        // 4. Detect Amount and normalize everything strictly to Rials (ریال)
         val isExplicitToman = normalized.contains("تومان") || normalized.contains("تومن") ||
             normalized.contains("toman", ignoreCase = true)
         val isExplicitRial = normalized.contains("ریال") || normalized.contains("rial", ignoreCase = true)
         val amountRaw = detectAmount(normalized)
         val originalAmount = amountRaw ?: 0L
-        val isRial = when {
+        val smsIsRial = when {
             isExplicitToman -> false
             isExplicitRial -> true
             matchedTemplate != null -> matchedTemplate.isRial
-            else -> originalAmount >= 1000L
+            else -> true
         }
-        val amountTomans = if (isRial) (originalAmount / 10L).coerceAtLeast(0L) else originalAmount
+        val amountRials = if (smsIsRial) originalAmount else (originalAmount * 10L)
 
-        // 5. Detect Balance
+        // 5. Detect Balance (normalized strictly to Rials)
         val balanceRaw = detectBalance(normalized)
-        val balanceTomans = if (balanceRaw != null) {
-            if (isRial) (balanceRaw / 10L).coerceAtLeast(0L) else balanceRaw
+        val balanceRials = if (balanceRaw != null) {
+            if (smsIsRial) balanceRaw else (balanceRaw * 10L)
         } else {
             null
         }
@@ -127,8 +127,8 @@ object BankSmsParser {
             bankName = bankName,
             cardNumber = cardNumber,
             type = type,
-            amountTomans = amountTomans,
-            balanceTomans = balanceTomans,
+            amountRials = amountRials,
+            balanceRials = balanceRials,
             category = category,
             description = description,
             shamsiDate = shamsiDate,
@@ -138,7 +138,7 @@ object BankSmsParser {
             isValid = isValid,
             errorMessage = if (!isValid) "مبلغ تراکنش در متن پیامک شناسایی نشد" else null,
             originalAmount = originalAmount,
-            isRialConverted = isRial,
+            isTomanConverted = !smsIsRial,
             matchedTemplateTitle = matchedTemplate?.templateTitle
         )
     }
@@ -341,14 +341,19 @@ object BankSmsParser {
     }
 
     private fun detectIsDeposit(text: String, matchedTemplate: BankSmsTemplate? = null): Boolean {
-        // Remove date-time tokens so "-" in "1405/8/24-17:38" or "08/24-13:14" never interferes
-        val textWithoutDates = text
+        // Remove date-time, balance, account, and tracking tokens so "-" in dates/balances never causes false withdrawals
+        val textWithoutDatesAndBalances = text
+            .lines()
+            .filterNot { Regex("^\\s*(?:مانده|موجودی|موجودى)(?:\\s|[:\\-\\d]|$)").containsMatchIn(it) }
+            .joinToString("\n")
+            .replace(Regex("(?:مانده|موجودی|موجودى)\\s*[:\\-]?\\s*[\\d,]+(?:\\s*(?:ریال|تومان|تومن))?"), " ")
+            .replace(Regex("(?:شماره\\s*حساب|شماره\\s*کارت|حساب|کارت|پیگیری|رهگیری|ارجاع|شعبه)\\s*[:\\-]?\\s*[\\d.-]+"), " ")
             .replace(Regex("\\d{2,4}[/-]\\d{1,2}[/-]\\d{1,2}(?:\\s*[- ]\\s*\\d{1,2}:\\d{2})?"), " ")
             .replace(Regex("(?m)(?:^|\\s)\\d{1,2}[/-]\\d{1,2}\\s*-\\s*\\d{1,2}:\\d{2}"), " ")
 
         // 1. Strict rule: trailing or leading + (Deposit) and - (Withdrawal) on amounts, even glued to Persian text (e.g., پایا3,268,000+)
-        val amountMinus = Regex("(?<![/\\d:])(?:\\d{1,3}(?:,\\d{3})+|\\d{3,})\\s*\\-(?!\\s*\\d)|(?<![/\\d:])\\-\\s*(?:\\d{1,3}(?:,\\d{3})+|\\d{3,})(?![/\\d:])").find(textWithoutDates)
-        val amountPlus = Regex("(?<![/\\d:])(?:\\d{1,3}(?:,\\d{3})+|\\d{3,})\\s*\\+(?!\\s*\\d)|(?<![/\\d:])\\+\\s*(?:\\d{1,3}(?:,\\d{3})+|\\d{3,})(?![/\\d:])").find(textWithoutDates)
+        val amountMinus = Regex("(?<![/\\d:])(?:\\d{1,3}(?:,\\d{3})+|\\d{3,})\\s*\\-(?!\\s*\\d)|(?<![/\\d:])\\-\\s*(?:\\d{1,3}(?:,\\d{3})+|\\d{3,})(?![/\\d:])").find(textWithoutDatesAndBalances)
+        val amountPlus = Regex("(?<![/\\d:])(?:\\d{1,3}(?:,\\d{3})+|\\d{3,})\\s*\\+(?!\\s*\\d)|(?<![/\\d:])\\+\\s*(?:\\d{1,3}(?:,\\d{3})+|\\d{3,})(?![/\\d:])").find(textWithoutDatesAndBalances)
 
         if (amountMinus != null && amountPlus == null) {
             return false // Withdrawal
@@ -381,12 +386,13 @@ object BankSmsParser {
     }
 
     private fun detectAmount(text: String): Long? {
-        // Exclude balance expressions so balance numbers are never captured as transaction amounts
+        // Exclude balance, account, card, and tracking expressions so non-amount numbers never inflate sums
         val textWithoutBalance = text
             .lines()
-            .filterNot { Regex("^\\s*(?:مانده|موجودی|موجودى)\\b").containsMatchIn(it) }
+            .filterNot { Regex("^\\s*(?:مانده|موجودی|موجودى)(?:\\s|[:\\-\\d]|$)").containsMatchIn(it) }
             .joinToString("\n")
-            .replace(Regex("(?:مانده|موجودی|موجودى)\\s*[:\\-]?\\s*[\\d,]+(?:\\s*(?:ریال|تومان|تومن))?"), "")
+            .replace(Regex("(?:مانده|موجودی|موجودى)\\s*[:\\-]?\\s*[\\d,]+(?:\\s*(?:ریال|تومان|تومن))?"), " ")
+            .replace(Regex("(?:شماره\\s*حساب|شماره\\s*کارت|حساب|کارت|پیگیری|رهگیری|ارجاع|تلفن)\\s*[:\\-]?\\s*[\\d.*xX-]+"), " ")
 
         val textCleanedForAmounts = textWithoutBalance
             .replace(Regex("\\d{2,4}[/-]\\d{1,2}[/-]\\d{1,2}(?:\\s*[- ]\\s*\\d{1,2}:\\d{2})?"), " ")

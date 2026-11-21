@@ -254,7 +254,7 @@ fun ReportsScreen(
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                         Text(
-                                            text = "${NumberFormatUtils.formatWithCommas(summary.totalBalance)} تومان",
+                                            text = "${NumberFormatUtils.formatWithCommas(summary.totalBalance)} ریال",
                                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold)
                                         )
                                     }
@@ -263,12 +263,12 @@ fun ReportsScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
                                         Text(
-                                            text = "واریز: +${NumberFormatUtils.formatWithCommas(summary.totalIncome)}",
+                                            text = "واریز: +${NumberFormatUtils.formatWithCommas(summary.totalIncome)} ریال",
                                             style = MaterialTheme.typography.labelMedium,
                                             color = com.example.ui.theme.ColorIncome
                                         )
                                         Text(
-                                            text = "برداشت: -${NumberFormatUtils.formatWithCommas(summary.totalExpense)}",
+                                            text = "برداشت: -${NumberFormatUtils.formatWithCommas(summary.totalExpense)} ریال",
                                             style = MaterialTheme.typography.labelMedium,
                                             color = com.example.ui.theme.ColorExpense
                                         )

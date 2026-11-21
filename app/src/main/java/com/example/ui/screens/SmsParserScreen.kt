@@ -481,7 +481,14 @@ fun ParsedResultCard(
                 categories.forEach { cat ->
                     FilterChip(
                         selected = result.category == cat,
-                        onClick = { onUpdate(result.copy(category = cat)) },
+                        onClick = {
+                            val updatedType = when (cat) {
+                                "درآمد" -> "DEPOSIT"
+                                "هزینه", "خرید" -> "WITHDRAWAL"
+                                else -> result.type
+                            }
+                            onUpdate(result.copy(category = cat, type = updatedType))
+                        },
                         label = { Text(cat, fontSize = 11.sp) },
                         shape = RoundedCornerShape(8.dp)
                     )
@@ -490,7 +497,7 @@ fun ParsedResultCard(
 
             HorizontalDivider()
 
-            // Amount row
+            // Amount row (strictly in Rials)
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -502,7 +509,7 @@ fun ParsedResultCard(
                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
                     )
                     Text(
-                        text = "${NumberFormatUtils.formatWithCommas(result.amountTomans)} تومان",
+                        text = "${NumberFormatUtils.formatWithCommas(result.amountRials)} ریال",
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontWeight = FontWeight.Bold,
                             color = if (isDeposit) ColorIncome else ColorExpense,
@@ -511,33 +518,28 @@ fun ParsedResultCard(
                     )
                 }
 
-                // Show original Rial equivalent & unit switcher
-                if (result.originalAmount > 0 && result.originalAmount != result.amountTomans) {
+                // Show Toman->Rial conversion info & quick switcher if original SMS was in Tomans or user wants to toggle ×10
+                if (result.originalAmount > 0 && result.isTomanConverted) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "(مبلغ خام در پیامک: ${NumberFormatUtils.formatWithCommas(result.originalAmount)} ریال)",
+                            text = "(تبدیل‌شده از ${NumberFormatUtils.formatWithCommas(result.originalAmount)} تومان به ریال)",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         TextButton(
                             onClick = {
-                                // Toggle between Tomans (divided by 10) and raw value
-                                val newAmount = if (result.amountTomans == result.originalAmount / 10L) {
-                                    result.originalAmount
-                                } else {
-                                    result.originalAmount / 10L
-                                }
-                                onUpdate(result.copy(amountTomans = newAmount))
+                                val currentlyConverted = result.amountRials == result.originalAmount * 10L
+                                val newAmount = if (currentlyConverted) result.originalAmount else result.originalAmount * 10L
+                                onUpdate(result.copy(amountRials = newAmount, isTomanConverted = !currentlyConverted))
                             },
                             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
                         ) {
                             Text(
-                                text = if (result.amountTomans == result.originalAmount / 10L) "تغییر به ${NumberFormatUtils.formatWithCommas(result.originalAmount)} تومان"
-                                else "تغییر به ${NumberFormatUtils.formatWithCommas(result.originalAmount / 10L)} تومان",
+                                text = "استفاده از عدد مستقیم (${NumberFormatUtils.formatWithCommas(result.originalAmount)} ریال)",
                                 fontSize = 11.sp
                             )
                         }
@@ -570,9 +572,9 @@ fun ParsedResultCard(
             }
 
             // Balance if present
-            if (result.balanceTomans != null) {
+            if (result.balanceRials != null) {
                 Text(
-                    text = "مانده موجودی: ${NumberFormatUtils.formatWithCommas(result.balanceTomans)} تومان",
+                    text = "مانده موجودی: ${NumberFormatUtils.formatWithCommas(result.balanceRials)} ریال",
                     style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

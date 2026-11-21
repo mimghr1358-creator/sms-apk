@@ -11,5 +11,5 @@ data class BankCard(
     val cardNumber: String, // e.g. "6037" or "1234"
     val cardTitle: String, // e.g. "کارت شخصی", "کارت حقوق"
     val colorHex: String = "#1E3A8A", // Hex color code
-    val currentBalance: Long = 0L // in Tomans
+    val currentBalance: Long = 0L // in Rials
 )

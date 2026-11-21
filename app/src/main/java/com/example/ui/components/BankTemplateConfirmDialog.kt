@@ -33,9 +33,9 @@ fun BankTemplateConfirmDialog(
     var bankName by remember { mutableStateOf(if (initialResult.bankName == "نامشخص") "" else initialResult.bankName) }
     var cardNumber by remember { mutableStateOf(initialResult.cardNumber) }
     var isDeposit by remember { mutableStateOf(initialResult.type == "DEPOSIT") }
-    var isRialBank by remember { mutableStateOf(initialResult.isRialConverted) }
-    var amountText by remember { mutableStateOf(initialResult.amountTomans.toString()) }
-    var balanceText by remember { mutableStateOf(initialResult.balanceTomans?.toString() ?: "") }
+    var isRialBank by remember { mutableStateOf(!initialResult.isTomanConverted) }
+    var amountText by remember { mutableStateOf(initialResult.amountRials.toString()) }
+    var balanceText by remember { mutableStateOf(initialResult.balanceRials?.toString() ?: "") }
     var shamsiDate by remember { mutableStateOf(initialResult.shamsiDate) }
     var timeString by remember { mutableStateOf(initialResult.timeString) }
     var selectedCategory by remember { mutableStateOf(initialResult.category) }
@@ -178,9 +178,13 @@ fun BankTemplateConfirmDialog(
                         onClick = {
                             if (!isRialBank) {
                                 isRialBank = true
-                                val currentAmt = NumberFormatUtils.extractCleanNumber(amountText)
-                                if (currentAmt != null && currentAmt >= 10L) {
-                                    amountText = (currentAmt / 10L).toString()
+                                if (initialResult.originalAmount > 0L) {
+                                    amountText = initialResult.originalAmount.toString()
+                                } else {
+                                    val currentAmt = NumberFormatUtils.extractCleanNumber(amountText)
+                                    if (currentAmt != null && currentAmt >= 10L) {
+                                        amountText = (currentAmt / 10L).toString()
+                                    }
                                 }
                                 val currentBal = NumberFormatUtils.extractCleanNumber(balanceText)
                                 if (currentBal != null && currentBal >= 10L) {
@@ -188,7 +192,7 @@ fun BankTemplateConfirmDialog(
                                 }
                             }
                         },
-                        label = { Text("ریال (تبدیل به تومان)", fontSize = 11.sp) },
+                        label = { Text("ریال (عدد مستقیم)", fontSize = 11.sp) },
                         modifier = Modifier.weight(1f)
                     )
                     FilterChip(
@@ -196,8 +200,8 @@ fun BankTemplateConfirmDialog(
                         onClick = {
                             if (isRialBank) {
                                 isRialBank = false
-                                if (initialResult.originalAmount > 0) {
-                                    amountText = initialResult.originalAmount.toString()
+                                if (initialResult.originalAmount > 0L) {
+                                    amountText = (initialResult.originalAmount * 10L).toString()
                                 } else {
                                     val currentAmt = NumberFormatUtils.extractCleanNumber(amountText)
                                     if (currentAmt != null) amountText = (currentAmt * 10L).toString()
@@ -208,23 +212,23 @@ fun BankTemplateConfirmDialog(
                                 }
                             }
                         },
-                        label = { Text("تومان (عدد مستقیم)", fontSize = 11.sp) },
+                        label = { Text("تومان (تبدیل ×۱۰ به ریال)", fontSize = 11.sp) },
                         modifier = Modifier.weight(1f)
                     )
                 }
 
                 // 5. Amount
                 Text(
-                    text = "۵. مبلغ تراکنش (به تومان):",
+                    text = "۵. مبلغ تراکنش (به ریال):",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
                 )
                 OutlinedTextField(
                     value = amountText,
                     onValueChange = { amountText = it },
-                    label = { Text("مبلغ به تومان") },
+                    label = { Text("مبلغ به ریال") },
                     supportingText = {
                         val num = NumberFormatUtils.extractCleanNumber(amountText) ?: 0L
-                        Text("نمایش: ${NumberFormatUtils.formatWithCommas(num)} تومان")
+                        Text("نمایش: ${NumberFormatUtils.formatWithCommas(num)} ریال")
                     },
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth().testTag("template_amount_input")
@@ -232,16 +236,16 @@ fun BankTemplateConfirmDialog(
 
                 // 6. Balance
                 Text(
-                    text = "۶. مانده حساب پس از تراکنش (تومان):",
+                    text = "۶. مانده حساب پس از تراکنش (ریال):",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
                 )
                 OutlinedTextField(
                     value = balanceText,
                     onValueChange = { balanceText = it },
-                    label = { Text("مانده به تومان") },
+                    label = { Text("مانده به ریال") },
                     supportingText = {
                         val num = NumberFormatUtils.extractCleanNumber(balanceText) ?: 0L
-                        if (num > 0) Text("نمایش: ${NumberFormatUtils.formatWithCommas(num)} تومان")
+                        if (num > 0) Text("نمایش: ${NumberFormatUtils.formatWithCommas(num)} ریال")
                         else Text("در صورت عدم درج در پیامک، خالی بگذارید")
                     },
                     shape = RoundedCornerShape(12.dp),
@@ -298,7 +302,11 @@ fun BankTemplateConfirmDialog(
                     categories.forEach { cat ->
                         FilterChip(
                             selected = selectedCategory == cat,
-                            onClick = { selectedCategory = cat },
+                            onClick = {
+                                selectedCategory = cat
+                                if (cat == "درآمد") isDeposit = true
+                                else if (cat == "هزینه" || cat == "خرید") isDeposit = false
+                            },
                             label = { Text(cat) }
                         )
                     }
@@ -371,13 +379,13 @@ fun BankTemplateConfirmDialog(
                                 bankName = finalBank,
                                 cardNumber = finalCard,
                                 type = if (isDeposit) "DEPOSIT" else "WITHDRAWAL",
-                                amountTomans = cleanAmount,
-                                balanceTomans = cleanBalance,
+                                amountRials = cleanAmount,
+                                balanceRials = cleanBalance,
                                 shamsiDate = normalizedDate,
                                 timeString = engTime,
                                 timestamp = parsedTs,
                                 category = selectedCategory,
-                                isRialConverted = isRialBank,
+                                isTomanConverted = !isRialBank,
                                 description = description.trim().ifBlank {
                                     if (isDeposit) "واریز به حساب $finalBank" else "برداشت از حساب $finalBank"
                                 },

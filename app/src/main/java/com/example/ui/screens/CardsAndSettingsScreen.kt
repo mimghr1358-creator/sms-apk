@@ -85,6 +85,11 @@ fun CardsAndSettingsScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            Text(
+                                text = "امضای دیجیتال: ${com.example.data.update.GitHubUpdateManager.shortFingerprint(viewModel.installedSigningSha256)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                         Icon(
                             imageVector = Icons.Default.SystemUpdate,
@@ -132,6 +137,19 @@ fun CardsAndSettingsScreen(
                                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                         color = MaterialTheme.colorScheme.onTertiaryContainer
                                     )
+                                    if (state.isSignatureCompatible == true) {
+                                        Text(
+                                            text = "امضای دیجیتال سازگار است — نصب مستقیم بدون حذف داده‌ها",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = com.example.ui.theme.ColorIncome
+                                        )
+                                    } else if (state.isSignatureCompatible == false) {
+                                        Text(
+                                            text = "توجه: نسخه فعلی شما با کلید موقت قدیمی امضا شده است. فقط این یک بار نسخه قبلی را حذف و نسخه جدید را نصب کنید (قبل از حذف می‌توانید از گزارش‌ها خروجی اکسل بگیرید)؛ از این پس تمام آپدیت‌ها مستقیم نصب می‌شوند.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    }
                                     Button(
                                         onClick = { viewModel.openUpdateDownload(context, state.downloadUrl) },
                                         shape = RoundedCornerShape(10.dp),
@@ -355,7 +373,7 @@ fun CardsAndSettingsScreen(
                                 color = MaterialTheme.colorScheme.primary
                             )
                             Text(
-                                text = "مجموع: ${NumberFormatUtils.formatWithCommas(bankTotal)} تومان",
+                                text = "مجموع: ${NumberFormatUtils.formatWithCommas(bankTotal)} ریال",
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
                             )
                         }
@@ -457,7 +475,7 @@ fun CardsAndSettingsScreen(
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                         )
                         Text(
-                            text = "فرمت اختصاصی هر بانک و تنظیم واحد ریال/تومان برای شناسایی خودکار پیامک‌های بعدی",
+                            text = "مبنای تمام محاسبات ریال است؛ در صورت تومانی بودن پیامک یک بانک، مبالغ آن خودکار در ۱۰ ضرب می‌شوند",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -530,7 +548,7 @@ fun CardsAndSettingsScreen(
                                                 }
 
                                                 Text(
-                                                    text = "دسته پیش‌فرض: ${template.defaultCategory} | واحد پیامک: ${if (template.isRial) "ریال" else "تومان"}",
+                                                    text = "دسته پیش‌فرض: ${template.defaultCategory} | واحد پیامک: ${if (template.isRial) "ریال (مستقیم)" else "تومان (×۱۰ به ریال)"}",
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )

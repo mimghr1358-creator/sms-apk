@@ -158,7 +158,7 @@ fun TransactionItemCard(
                 )
 
                 Text(
-                    text = "تومان",
+                    text = "ریال",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

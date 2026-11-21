@@ -47,12 +47,12 @@ object NumberFormatUtils {
     }
 
     /**
-     * Formats an amount with currency suffix (تومان / ریال)
-     * By default in Iran, user financial management is preferred in Tomans.
+     * Formats an amount with currency suffix (ریال / تومان).
+     * All internal calculations in the app are strictly based on Rials (ریال).
      */
-    fun formatCurrency(amountInTomans: Long, isToman: Boolean = true): String {
-        val displayAmount = if (isToman) amountInTomans else amountInTomans * 10
-        val unit = if (isToman) "تومان" else "ریال"
+    fun formatCurrency(amountInRials: Long, isRial: Boolean = true): String {
+        val displayAmount = if (isRial) amountInRials else amountInRials / 10L
+        val unit = if (isRial) "ریال" else "تومان"
         return "${formatWithCommas(displayAmount)} $unit"
     }
 

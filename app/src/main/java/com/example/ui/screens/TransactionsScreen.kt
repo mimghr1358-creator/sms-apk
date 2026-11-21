@@ -188,15 +188,15 @@ fun TransactionsScreen(
                     style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold)
                 )
 
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "درآمد: ${NumberFormatUtils.formatWithCommas(totalIncome)}",
-                        style = MaterialTheme.typography.bodySmall,
+                        text = "درآمد: ${NumberFormatUtils.formatWithCommas(totalIncome)} ریال",
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        text = "هزینه: ${NumberFormatUtils.formatWithCommas(totalExpense)}",
-                        style = MaterialTheme.typography.bodySmall,
+                        text = "هزینه: ${NumberFormatUtils.formatWithCommas(totalExpense)} ریال",
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.error
                     )
                 }

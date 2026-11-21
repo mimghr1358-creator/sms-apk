@@ -90,7 +90,7 @@ fun TodayIncomeExpenseComparisonChart(
                     color = netColor.copy(alpha = 0.14f)
                 ) {
                     Text(
-                        text = "تراز: ${if (net >= 0) "+" else ""}${NumberFormatUtils.formatWithCommas(net)}",
+                        text = "تراز: ${if (net >= 0) "+" else ""}${NumberFormatUtils.formatWithCommas(net)} ریال",
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontWeight = FontWeight.Bold,
                             color = netColor
@@ -210,7 +210,7 @@ fun TodayIncomeExpenseComparisonChart(
                             )
                         }
                         Text(
-                            text = "${NumberFormatUtils.formatWithCommas(income)} تومان",
+                            text = "${NumberFormatUtils.formatWithCommas(income)} ریال",
                             style = MaterialTheme.typography.titleSmall.copy(
                                 fontWeight = FontWeight.Bold,
                                 color = ColorIncome
@@ -239,7 +239,7 @@ fun TodayIncomeExpenseComparisonChart(
                             )
                         }
                         Text(
-                            text = "${NumberFormatUtils.formatWithCommas(expense)} تومان",
+                            text = "${NumberFormatUtils.formatWithCommas(expense)} ریال",
                             style = MaterialTheme.typography.titleSmall.copy(
                                 fontWeight = FontWeight.Bold,
                                 color = ColorExpense
