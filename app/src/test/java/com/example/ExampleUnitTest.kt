@@ -625,6 +625,130 @@ class ExampleUnitTest {
         assertEquals(3500000L, parsed.amountRials)
         assertEquals(12450000L, parsed.balanceRials)
     }
+
+    @Test
+    fun testBankSmsParserIgnoresMaskedCardDashesAndPrioritizesMablagh() {
+        val depositWithDashedCard = """
+            بانک صادرات
+            واریز به کارت 6037-6915-****-1234
+            مبلغ: 2,400,000 ریال
+            مانده: 9,850,000 ریال
+            پیگیری: 884512
+            1405/08/24-14:15
+        """.trimIndent()
+
+        val parsedDeposit = BankSmsParser.parse(depositWithDashedCard)
+        assertTrue(parsedDeposit.isValid)
+        assertEquals("DEPOSIT", parsedDeposit.type)
+        assertEquals(2400000L, parsedDeposit.amountRials)
+        assertEquals(9850000L, parsedDeposit.balanceRials)
+
+        val withdrawalWithTerminalCode = """
+            بانک سپه
+            خرید 987654
+            کارت: 5892-1012-****-4455
+            مبلغ: 750,000 ریال
+            مانده: 4,250,000 ریال
+            1405/08/24-16:40
+        """.trimIndent()
+
+        val parsedWithdrawal = BankSmsParser.parse(withdrawalWithTerminalCode)
+        assertTrue(parsedWithdrawal.isValid)
+        assertEquals("WITHDRAWAL", parsedWithdrawal.type)
+        assertEquals(750000L, parsedWithdrawal.amountRials)
+        assertEquals(4250000L, parsedWithdrawal.balanceRials)
+    }
+
+    @Test
+    fun testFinancialRecalculatorFixesMisclassifiedAndDuplicatesInRials() {
+        val smsWithdrawal = "300361963447\n1,150,000-\n1405/8/24-17:38\nمانده:5,690,168"
+        val smsDeposit = "حساب1256573706\nواریز14,625\nمانده4,071,016\n05/08/20-08:43"
+
+        val corruptedList = listOf(
+            // Legacy Toman truncated withdrawal
+            Transaction(
+                id = 1L,
+                bankName = "بانک مهر",
+                cardNumber = "300361963447",
+                type = "WITHDRAWAL",
+                amount = 115000L,
+                balance = 569016L,
+                category = "هزینه",
+                description = "برداشت",
+                timestamp = 1700000001000L,
+                shamsiDate = "1405/08/24",
+                timeString = "17:38",
+                rawSms = smsWithdrawal
+            ),
+            // Exact duplicate of id=1 that was double-counting expenses
+            Transaction(
+                id = 2L,
+                bankName = "بانک مهر",
+                cardNumber = "300361963447",
+                type = "WITHDRAWAL",
+                amount = 1150000L,
+                balance = 5690168L,
+                category = "هزینه",
+                description = "برداشت",
+                timestamp = 1700000001000L,
+                shamsiDate = "1405/08/24",
+                timeString = "17:38",
+                rawSms = smsWithdrawal
+            ),
+            // Deposit misclassified as WITHDRAWAL + truncated amount
+            Transaction(
+                id = 3L,
+                bankName = "بانک ملت",
+                cardNumber = "1256573706",
+                type = "WITHDRAWAL",
+                amount = 1462L,
+                balance = 407101L,
+                category = "هزینه",
+                description = "واریز",
+                timestamp = 1700000002000L,
+                shamsiDate = "1405/08/20",
+                timeString = "08:43",
+                rawSms = smsDeposit
+            )
+        )
+
+        val plan = com.example.data.db.FinancialRecalculator.reconcileTransactionsInRials(corruptedList)
+        assertEquals(2, plan.keptTransactions.size)
+        assertEquals(listOf(2L), plan.duplicateIdsToDelete)
+
+        val totalIncome = plan.keptTransactions.filter { it.isDeposit }.sumOf { it.amount }
+        val totalExpense = plan.keptTransactions.filter { !it.isDeposit }.sumOf { it.amount }
+        assertEquals(14625L, totalIncome)
+        assertEquals(1150000L, totalExpense)
+    }
+
+    @Test
+    fun testGitHubReleaseRejectsIncompleteStarterApkAsset() {
+        val mgr = com.example.data.update.GitHubUpdateManager
+        val incompleteJson = """
+            {
+              "tag_name": "v1.3.15",
+              "name": "نسخه 1.3.15 (Build #15)",
+              "html_url": "https://github.com/user/bank-sms/releases/tag/v1.3.15",
+              "body": "- **Version Name**: 1.3.15\n- **Version Code**: 1151",
+              "assets": [
+                {
+                  "name": "bank-sms-v1.3.15.apk",
+                  "browser_download_url": "https://github.com/user/bank-sms/releases/download/v1.3.15/bank-sms-v1.3.15.apk",
+                  "size": 0,
+                  "state": "starter"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val result = mgr.parseLatestReleaseJson(
+            jsonBody = incompleteJson,
+            currentVersionCode = 1101,
+            currentVersionName = "1.3.10"
+        )
+        assertTrue(result is com.example.data.update.AppUpdateState.Error)
+    }
 }
 
 

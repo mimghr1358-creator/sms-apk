@@ -8,6 +8,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -42,6 +43,7 @@ fun ReportsScreen(
     val bankSummaries by viewModel.reportBankSummaries.collectAsState()
     val hourlyBuckets by viewModel.reportHourlyBuckets.collectAsState()
     val transactions by viewModel.reportTransactions.collectAsState()
+    val isRecalculating by viewModel.isRecalculatingFinancials.collectAsState()
 
     val todayDisplay = remember { JalaliCalendar.now().toDisplayString() }
     val todayShamsi = remember { JalaliCalendar.now().format() }
@@ -80,11 +82,27 @@ fun ReportsScreen(
                     )
                 }
 
-                FilledTonalIconButton(
-                    onClick = { viewModel.exportReportToExcel(context) },
-                    modifier = Modifier.testTag("reports_export_button")
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Default.FileDownload, contentDescription = "خروجی اکسل")
+                    FilledTonalIconButton(
+                        onClick = { viewModel.recalculateIncomeAndExpenses(context) },
+                        enabled = !isRecalculating,
+                        modifier = Modifier.testTag("reports_recalculate_button")
+                    ) {
+                        if (isRecalculating) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Default.Refresh, contentDescription = "بروزرسانی هزینه‌ها و درآمدها")
+                        }
+                    }
+                    FilledTonalIconButton(
+                        onClick = { viewModel.exportReportToExcel(context) },
+                        modifier = Modifier.testTag("reports_export_button")
+                    ) {
+                        Icon(Icons.Default.FileDownload, contentDescription = "خروجی اکسل")
+                    }
                 }
             }
 

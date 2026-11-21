@@ -41,6 +41,7 @@ fun TransactionsScreen(
 
     val totalIncome by viewModel.filteredIncome.collectAsState()
     val totalExpense by viewModel.filteredExpense.collectAsState()
+    val isRecalculating by viewModel.isRecalculatingFinancials.collectAsState()
 
     val categories = listOf("همه", "درآمد", "هزینه", "خرید", "انتقال", "سایر")
 
@@ -75,6 +76,18 @@ fun TransactionsScreen(
                     .weight(1f)
                     .testTag("transactions_search_field")
             )
+
+            FilledTonalIconButton(
+                onClick = { viewModel.recalculateIncomeAndExpenses(context) },
+                enabled = !isRecalculating,
+                modifier = Modifier.testTag("transactions_recalculate_button")
+            ) {
+                if (isRecalculating) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(Icons.Default.Refresh, contentDescription = "بروزرسانی هزینه‌ها و درآمدها")
+                }
+            }
 
             FilledTonalIconButton(
                 onClick = { viewModel.exportToExcel(context) },

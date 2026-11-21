@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.db.AppDatabase
+import com.example.data.db.FinancialRecalculator
 import com.example.data.db.RialCurrencyMigrator
 import com.example.data.export.ExcelExporter
 import com.example.data.model.*
@@ -35,7 +36,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val totalAccountsBalance: StateFlow<Long> = allCards.map { list ->
-        list.sumOf { it.currentBalance }
+        list.sumOf { it.currentBalance.coerceAtLeast(0L) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
+
+    // Canonical all-time totals strictly in Rials (single source of truth)
+    val totalIncome: StateFlow<Long> = allTransactions.map { list ->
+        list.filter { it.isDeposit }.sumOf { it.amount.coerceAtLeast(0L) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
+
+    val totalExpense: StateFlow<Long> = allTransactions.map { list ->
+        list.filter { !it.isDeposit }.sumOf { it.amount.coerceAtLeast(0L) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
 
     val allRules: StateFlow<List<CategoryRule>> = ruleDao.getAllRules()
@@ -61,6 +71,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val isAutoSmsEnabled = MutableStateFlow(SmsImportManager.isAutoImportEnabled(application))
     val hasSmsPermissions = MutableStateFlow(SmsImportManager.hasAllSmsPermissions(application))
     val isSyncingSms = MutableStateFlow(false)
+    val isRecalculatingFinancials = MutableStateFlow(false)
     val lastSyncedCountText = MutableStateFlow<String?>(null)
 
     // GitHub Update Checker states
@@ -148,28 +159,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         list.filter { !it.isDeposit }.sumOf { it.amount.coerceAtLeast(0L) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
 
+    private fun computeBankSummaries(txList: List<Transaction>, cards: List<BankCard>): List<BankSummary> {
+        val txBankNames = txList.map { it.bankName.trim().ifBlank { "نامشخص" } }
+        val cardBankNames = cards.map { it.bankName.trim() }.filter { it.isNotBlank() && it != "نامشخص" }
+        val bankNames = (txBankNames + cardBankNames).distinct()
+
+        return bankNames.map { bank ->
+            val bankTxs = txList.filter { it.bankName.trim().ifBlank { "نامشخص" } == bank }
+            val bankCards = cards.filter { it.bankName.trim() == bank }
+            BankSummary(
+                bankName = bank,
+                totalIncome = bankTxs.filter { it.isDeposit }.sumOf { it.amount.coerceAtLeast(0L) },
+                totalExpense = bankTxs.filter { !it.isDeposit }.sumOf { it.amount.coerceAtLeast(0L) },
+                totalBalance = bankCards.sumOf { it.currentBalance.coerceAtLeast(0L) },
+                accountCount = bankCards.size,
+                transactionCount = bankTxs.size
+            )
+        }.sortedByDescending { it.totalBalance + it.totalIncome + it.totalExpense }
+    }
+
     // Unfiltered Per-Bank Summaries for Dashboard (always matches Dashboard hero totals)
     val allBankSummaries: StateFlow<List<BankSummary>> = combine(
         allTransactions,
         allCards
     ) { txList, cards ->
-        val bankNames = (txList.map { it.bankName } + cards.map { it.bankName })
-            .map { it.trim() }
-            .filter { it.isNotBlank() && it != "نامشخص" }
-            .distinct()
-
-        bankNames.map { bank ->
-            val bankTxs = txList.filter { it.bankName == bank }
-            val bankCards = cards.filter { it.bankName == bank }
-            BankSummary(
-                bankName = bank,
-                totalIncome = bankTxs.filter { it.isDeposit }.sumOf { it.amount.coerceAtLeast(0L) },
-                totalExpense = bankTxs.filter { !it.isDeposit }.sumOf { it.amount.coerceAtLeast(0L) },
-                totalBalance = bankCards.sumOf { it.currentBalance },
-                accountCount = bankCards.size,
-                transactionCount = bankTxs.size
-            )
-        }.sortedByDescending { it.totalBalance + it.totalIncome + it.totalExpense }
+        computeBankSummaries(txList, cards)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // Filtered Per-Bank Financial Summaries ("به تفکیک نام بانک")
@@ -177,23 +191,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         filteredTransactions,
         allCards
     ) { txList, cards ->
-        val bankNames = (txList.map { it.bankName } + cards.map { it.bankName })
-            .map { it.trim() }
-            .filter { it.isNotBlank() && it != "نامشخص" }
-            .distinct()
-
-        bankNames.map { bank ->
-            val bankTxs = txList.filter { it.bankName == bank }
-            val bankCards = cards.filter { it.bankName == bank }
-            BankSummary(
-                bankName = bank,
-                totalIncome = bankTxs.filter { it.isDeposit }.sumOf { it.amount.coerceAtLeast(0L) },
-                totalExpense = bankTxs.filter { !it.isDeposit }.sumOf { it.amount.coerceAtLeast(0L) },
-                totalBalance = bankCards.sumOf { it.currentBalance },
-                accountCount = bankCards.size,
-                transactionCount = bankTxs.size
-            )
-        }.sortedByDescending { it.totalBalance + it.totalIncome + it.totalExpense }
+        computeBankSummaries(txList, cards)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // Category Breakdown summaries for Charts
@@ -274,23 +272,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         reportTransactions,
         allCards
     ) { txList, cards ->
-        val bankNames = (txList.map { it.bankName } + cards.map { it.bankName })
-            .map { it.trim() }
-            .filter { it.isNotBlank() && it != "نامشخص" }
-            .distinct()
-
-        bankNames.map { bank ->
-            val bankTxs = txList.filter { it.bankName == bank }
-            val bankCards = cards.filter { it.bankName == bank }
-            BankSummary(
-                bankName = bank,
-                totalIncome = bankTxs.filter { it.isDeposit }.sumOf { it.amount.coerceAtLeast(0L) },
-                totalExpense = bankTxs.filter { !it.isDeposit }.sumOf { it.amount.coerceAtLeast(0L) },
-                totalBalance = bankCards.sumOf { it.currentBalance },
-                accountCount = bankCards.size,
-                transactionCount = bankTxs.size
-            )
-        }.sortedByDescending { it.totalIncome + it.totalExpense + it.totalBalance }
+        computeBankSummaries(txList, cards)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val reportCategorySummaries: StateFlow<List<CategorySummary>> = reportTransactions.map { list ->
@@ -343,23 +325,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveTemplateAndTransaction(result: ParsedSmsResult, saveAsTemplate: Boolean) {
         viewModelScope.launch(Dispatchers.IO) {
-            val transaction = Transaction(
-                bankName = result.bankName,
-                cardNumber = result.cardNumber,
-                type = result.type,
-                amount = result.amountRials,
-                balance = result.balanceRials,
-                category = result.category,
-                description = result.description,
-                timestamp = result.timestamp,
-                shamsiDate = result.shamsiDate,
-                timeString = result.timeString,
-                rawSms = result.rawSms
-            )
-            transactionDao.insert(transaction)
+            val existingTransactions = transactionDao.getAllTransactionsSync()
+            val isDup = SmsImportManager.isDuplicateTransaction(existingTransactions, result)
+            if (!isDup) {
+                val transaction = Transaction(
+                    bankName = result.bankName.trim(),
+                    cardNumber = result.cardNumber.trim(),
+                    type = result.type,
+                    amount = result.amountRials.coerceAtLeast(0L),
+                    balance = result.balanceRials?.coerceAtLeast(0L),
+                    category = result.category,
+                    description = result.description,
+                    timestamp = result.timestamp,
+                    shamsiDate = result.shamsiDate,
+                    timeString = result.timeString,
+                    rawSms = result.rawSms
+                )
+                transactionDao.insert(transaction)
+            }
 
             // Update or create card with current balance (in Rials)
-            syncCardBalance(result.bankName, result.cardNumber, result.balanceRials, result.timestamp)
+            syncCardBalance(result.bankName.trim(), result.cardNumber.trim(), result.balanceRials, result.timestamp)
 
             val templateSmsIsRial = !result.isTomanConverted
             if (saveAsTemplate && result.rawSms.isNotBlank()) {
@@ -430,12 +416,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveSingleParsed(result: ParsedSmsResult) {
         viewModelScope.launch(Dispatchers.IO) {
+            val existingTransactions = transactionDao.getAllTransactionsSync()
+            if (SmsImportManager.isDuplicateTransaction(existingTransactions, result)) {
+                _userMessage.emit("این تراکنش قبلاً ثبت شده است (تکراری)")
+                return@launch
+            }
+
             val transaction = Transaction(
-                bankName = result.bankName,
-                cardNumber = result.cardNumber,
+                bankName = result.bankName.trim(),
+                cardNumber = result.cardNumber.trim(),
                 type = result.type,
-                amount = result.amountRials,
-                balance = result.balanceRials,
+                amount = result.amountRials.coerceAtLeast(0L),
+                balance = result.balanceRials?.coerceAtLeast(0L),
                 category = result.category,
                 description = result.description,
                 timestamp = result.timestamp,
@@ -446,9 +438,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             transactionDao.insert(transaction)
 
             // Update or create card with current balance (in Rials)
-            syncCardBalance(result.bankName, result.cardNumber, result.balanceRials, result.timestamp)
+            syncCardBalance(result.bankName.trim(), result.cardNumber.trim(), result.balanceRials, result.timestamp)
 
-            _userMessage.emit("تراکنش و مانده حساب با موفقیت ثبت شد")
+            _userMessage.emit("تراکنش و مانده حساب با موفقیت به ریال ثبت شد")
             smsInput.value = ""
             parsedResults.value = emptyList()
         }
@@ -462,13 +454,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
 
-            val transactions = validItems.map { result ->
-                Transaction(
-                    bankName = result.bankName,
-                    cardNumber = result.cardNumber,
+            val existing = transactionDao.getAllTransactionsSync().toMutableList()
+            val uniqueItems = mutableListOf<ParsedSmsResult>()
+            val transactionsToInsert = mutableListOf<Transaction>()
+
+            for (result in validItems) {
+                if (SmsImportManager.isDuplicateTransaction(existing, result)) continue
+                val tx = Transaction(
+                    bankName = result.bankName.trim(),
+                    cardNumber = result.cardNumber.trim(),
                     type = result.type,
-                    amount = result.amountRials,
-                    balance = result.balanceRials,
+                    amount = result.amountRials.coerceAtLeast(0L),
+                    balance = result.balanceRials?.coerceAtLeast(0L),
                     category = result.category,
                     description = result.description,
                     timestamp = result.timestamp,
@@ -476,15 +473,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     timeString = result.timeString,
                     rawSms = result.rawSms
                 )
+                transactionsToInsert.add(tx)
+                existing.add(tx)
+                uniqueItems.add(result)
             }
-            transactionDao.insertAll(transactions)
+
+            if (transactionsToInsert.isEmpty()) {
+                _userMessage.emit("تمام تراکنش‌های این فهرست قبلاً ثبت شده‌اند")
+                smsInput.value = ""
+                parsedResults.value = emptyList()
+                return@launch
+            }
+
+            transactionDao.insertAll(transactionsToInsert)
 
             // Update card balances and cards chronologically (in Rials)
-            validItems.sortedBy { it.timestamp }.forEach { res ->
-                syncCardBalance(res.bankName, res.cardNumber, res.balanceRials, res.timestamp)
+            uniqueItems.sortedBy { it.timestamp }.forEach { res ->
+                syncCardBalance(res.bankName.trim(), res.cardNumber.trim(), res.balanceRials, res.timestamp)
             }
 
-            _userMessage.emit("${transactions.size} تراکنش و مانده‌های حساب ثبت شدند")
+            val skipped = validItems.size - transactionsToInsert.size
+            val msg = if (skipped > 0) {
+                "${transactionsToInsert.size} تراکنش جدید ثبت شد ($skipped مورد تکراری نادیده گرفته شد)"
+            } else {
+                "${transactionsToInsert.size} تراکنش و مانده‌های حساب به ریال ثبت شدند"
+            }
+            _userMessage.emit(msg)
             smsInput.value = ""
             parsedResults.value = emptyList()
         }
@@ -547,6 +561,54 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } finally {
                 isSyncingSms.value = false
+            }
+        }
+    }
+
+    /**
+     * Full recalculation and refresh of all incomes, expenses, and card balances strictly in Rials:
+     * 1. Imports any new bank SMS from the last 30 days if SMS read permission is granted.
+     * 2. Re-verifies SMS-backed transactions in Rials (fixing unit/amount/type errors).
+     * 3. Removes duplicate transactions so expenses are never double-counted.
+     * 4. Re-syncs all bank card balances to the latest Rial transaction balance.
+     */
+    fun recalculateIncomeAndExpenses(context: Context) {
+        if (isRecalculatingFinancials.value) return
+        viewModelScope.launch(Dispatchers.IO) {
+            isRecalculatingFinancials.value = true
+            try {
+                var newlyImported = 0
+                if (SmsImportManager.hasReadSmsPermission(context)) {
+                    val syncSummary = SmsImportManager.syncRecentInboxSms(context, sinceDays = 30)
+                    newlyImported = syncSummary.importedCount
+                    hasSmsPermissions.value = SmsImportManager.hasAllSmsPermissions(context)
+                }
+
+                val report = FinancialRecalculator.recalculateDatabaseInRials(db)
+
+                val details = mutableListOf<String>()
+                if (newlyImported > 0) {
+                    details.add("${NumberFormatUtils.toPersianDigits(newlyImported.toString())} پیامک جدید")
+                }
+                if (report.repairedCount > 0) {
+                    details.add("${NumberFormatUtils.toPersianDigits(report.repairedCount.toString())} اصلاح ریالی")
+                }
+                if (report.removedDuplicatesCount > 0) {
+                    details.add("${NumberFormatUtils.toPersianDigits(report.removedDuplicatesCount.toString())} تکراری حذف شد")
+                }
+
+                val incomeStr = NumberFormatUtils.formatWithCommas(report.totalIncomeRials)
+                val expenseStr = NumberFormatUtils.formatWithCommas(report.totalExpenseRials)
+                val prefix = if (details.isNotEmpty()) {
+                    "بروزرسانی انجام شد (${details.joinToString("، ")}) — "
+                } else {
+                    "درآمد و هزینه‌ها به ریال بروزرسانی شد — "
+                }
+                _userMessage.emit("${prefix}درآمد: $incomeStr ریال | هزینه: $expenseStr ریال")
+            } catch (e: Exception) {
+                _userMessage.emit("خطا در بروزرسانی درآمد و هزینه‌ها: ${e.localizedMessage ?: ""}")
+            } finally {
+                isRecalculatingFinancials.value = false
             }
         }
     }

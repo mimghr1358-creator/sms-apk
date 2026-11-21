@@ -57,11 +57,11 @@ fun DashboardScreen(
     val hasSmsPermissions by viewModel.hasSmsPermissions.collectAsState()
     val isAutoSmsEnabled by viewModel.isAutoSmsEnabled.collectAsState()
     val isSyncingSms by viewModel.isSyncingSms.collectAsState()
+    val isRecalculating by viewModel.isRecalculatingFinancials.collectAsState()
+    val totalIncome by viewModel.totalIncome.collectAsState()
+    val totalExpense by viewModel.totalExpense.collectAsState()
 
     var editingCardForBalance by remember { mutableStateOf<BankCard?>(null) }
-
-    val totalIncome = transactions.filter { it.isDeposit }.sumOf { it.amount.coerceAtLeast(0L) }
-    val totalExpense = transactions.filter { !it.isDeposit }.sumOf { it.amount.coerceAtLeast(0L) }
 
     LazyColumn(
         modifier = modifier
@@ -409,6 +409,52 @@ fun DashboardScreen(
                                         )
                                     )
                                 }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        // Recalculate & Refresh Income/Expenses Button (strictly in Rials)
+                        Button(
+                            onClick = { viewModel.recalculateIncomeAndExpenses(context) },
+                            enabled = !isRecalculating,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color.White.copy(alpha = 0.2f),
+                                contentColor = Color.White,
+                                disabledContainerColor = Color.White.copy(alpha = 0.12f),
+                                disabledContentColor = Color.White.copy(alpha = 0.7f)
+                            ),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("recalculate_financials_button")
+                        ) {
+                            if (isRecalculating) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = Color.White
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "در حال محاسبه مجدد به ریال...",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = "بروزرسانی درآمد و هزینه",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "بروزرسانی هزینه ها و درآمدها (ریال)",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
                         }
                     }

@@ -54,7 +54,9 @@ data class GitHubReleaseDto(
 @JsonClass(generateAdapter = true)
 data class GitHubAssetDto(
     @Json(name = "name") val name: String = "",
-    @Json(name = "browser_download_url") val browserDownloadUrl: String = ""
+    @Json(name = "browser_download_url") val browserDownloadUrl: String = "",
+    @Json(name = "size") val size: Long = -1L,
+    @Json(name = "state") val state: String = "uploaded"
 )
 
 object GitHubUpdateManager {
@@ -242,10 +244,12 @@ object GitHubUpdateManager {
             val release = adapter.fromJson(jsonBody)
                 ?: return AppUpdateState.Error("پاسخ نامعتبر از سرور گیتهاب دریافت شد")
 
-            val apkAsset = release.assets.firstOrNull {
-                it.name.endsWith(".apk", ignoreCase = true) && it.browserDownloadUrl.isNotBlank()
+            val apkAsset = release.assets.firstOrNull { asset ->
+                asset.name.endsWith(".apk", ignoreCase = true) &&
+                    asset.browserDownloadUrl.isNotBlank() &&
+                    !asset.state.equals("starter", ignoreCase = true) &&
+                    asset.size != 0L
             }
-            val downloadUrl = apkAsset?.browserDownloadUrl?.ifBlank { release.htmlUrl } ?: release.htmlUrl
             val remoteVersionCode = parseRemoteVersionCode(release.tagName, release.name, release.body)
             val remoteSha256 = parseRemoteSigningSha256(release.body)
             val compatible = isSignatureCompatible(installedSigningSha256, remoteSha256)
@@ -253,9 +257,13 @@ object GitHubUpdateManager {
                 release.name?.trim().orEmpty().ifBlank { "جدید" }
             }
 
-            if (isRemoteVersionNewer(currentVersionCode, currentVersionName, remoteVersionCode, displayVersion) &&
-                downloadUrl.isNotBlank()
-            ) {
+            if (isRemoteVersionNewer(currentVersionCode, currentVersionName, remoteVersionCode, displayVersion)) {
+                if (apkAsset == null) {
+                    return AppUpdateState.Error(
+                        "نسخه $displayVersion منتشر شده اما فایل APK آن به صورت کامل در گیتهاب بارگذاری نشده است. لطفاً کمی بعد دوباره بررسی کنید."
+                    )
+                }
+                val downloadUrl = apkAsset.browserDownloadUrl
                 val summaryNotes = release.body.orEmpty()
                     .lines()
                     .map { it.trim() }

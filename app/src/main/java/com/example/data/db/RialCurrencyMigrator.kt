@@ -102,6 +102,17 @@ object RialCurrencyMigrator {
             }
         }
 
+        // Reset legacy templates that had isRial=false solely to bypass the old /10 Toman division
+        val templateDao = db.bankSmsTemplateDao()
+        templateDao.getAllTemplatesSync().forEach { tmpl ->
+            val sampleHasToman = tmpl.sampleSms.contains("تومان") ||
+                tmpl.sampleSms.contains("تومن") ||
+                tmpl.sampleSms.contains("toman", ignoreCase = true)
+            if (!tmpl.isRial && !sampleHasToman) {
+                templateDao.update(tmpl.copy(isRial = true))
+            }
+        }
+
         markMigrated(context)
         return true
     }

@@ -146,7 +146,10 @@ jobs:
 
       - name: Prepare APK release asset
         id: prepare_asset
+        shell: bash
         run: |
+          set -euo pipefail
+
           REPO_RAW="${GITHUB_REPOSITORY##*/}"
           REPO_CLEAN=$(echo "$REPO_RAW" | tr '[:upper:]' '[:lower:]' | sed -e 's/[^a-z0-9._-]/-/g' -e 's/--*/-/g' -e 's/^-//' -e 's/-$//')
           if [ -z "$REPO_CLEAN" ]; then
@@ -164,59 +167,66 @@ jobs:
           mkdir -p "$ASSET_DIR"
           ASSET_PATH="${ASSET_DIR}/${ASSET_NAME}"
 
-          cp app/build/outputs/apk/debug/app-debug.apk "$ASSET_PATH"
+          cp -f app/build/outputs/apk/debug/app-debug.apk "$ASSET_PATH"
 
           if [ ! -f "$ASSET_PATH" ] || [ ! -s "$ASSET_PATH" ]; then
-            echo "Error: Failed to prepare non-empty release asset at $ASSET_PATH"
+            echo "::error::Failed to prepare non-empty release asset at $ASSET_PATH"
+            exit 1
+          fi
+
+          APK_SIZE=$(stat -c%s "$ASSET_PATH")
+          APK_SHA256=$(sha256sum "$ASSET_PATH" | awk '{print $1}')
+
+          if [ "$APK_SIZE" -lt 1000000 ]; then
+            echo "::error::Prepared APK at $ASSET_PATH is unexpectedly small (${APK_SIZE} bytes)."
             exit 1
           fi
 
           case "$ASSET_PATH" in
             *.apk) ;;
             *)
-              echo "Error: Prepared asset $ASSET_PATH does not have .apk extension"
+              echo "::error::Prepared asset $ASSET_PATH does not have .apk extension"
               exit 1
               ;;
           esac
 
           echo "asset_path=${ASSET_PATH}" >> "$GITHUB_OUTPUT"
           echo "asset_name=${ASSET_NAME}" >> "$GITHUB_OUTPUT"
+          echo "apk_size=${APK_SIZE}" >> "$GITHUB_OUTPUT"
+          echo "apk_sha256=${APK_SHA256}" >> "$GITHUB_OUTPUT"
           echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
           echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
-          echo "Prepared release asset: $ASSET_PATH (file: $ASSET_NAME, versionCode: $VERSION_CODE)"
+          echo "Prepared release asset: $ASSET_PATH (file: $ASSET_NAME, size: ${APK_SIZE} bytes, sha256: ${APK_SHA256}, versionCode: $VERSION_CODE)"
 
       - name: Publish APK to GitHub Releases
         id: publish_release
-        continue-on-error: true
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           gh --version
 
           VERSION_CODE="${{ steps.prepare_asset.outputs.version_code }}"
           VERSION_NAME="${{ steps.prepare_asset.outputs.version_name }}"
           SIGNING_SHA256="${{ steps.signing_key.outputs.signing_sha256 }}"
           KEYSTORE_SOURCE="${{ steps.signing_key.outputs.keystore_source }}"
-          if [ "${GITHUB_RUN_ATTEMPT}" = "1" ]; then
+          ASSET_FILE="${{ steps.prepare_asset.outputs.asset_path }}"
+          ASSET_NAME="${{ steps.prepare_asset.outputs.asset_name }}"
+          LOCAL_APK_SIZE="${{ steps.prepare_asset.outputs.apk_size }}"
+          APK_SHA256="${{ steps.prepare_asset.outputs.apk_sha256 }}"
+
+          if [ "${GITHUB_RUN_ATTEMPT:-1}" = "1" ]; then
             RELEASE_TAG="v${VERSION_NAME}"
           else
             RELEASE_TAG="v${VERSION_NAME}-a${GITHUB_RUN_ATTEMPT}"
           fi
           RELEASE_TITLE="نسخه ${VERSION_NAME} (Build #${GITHUB_RUN_NUMBER})"
-          ASSET_FILE="${{ steps.prepare_asset.outputs.asset_path }}"
 
           if [ ! -f "$ASSET_FILE" ] || [ ! -s "$ASSET_FILE" ]; then
-            echo "Error: Release asset $ASSET_FILE is missing or empty."
+            echo "::error::Release asset $ASSET_FILE is missing or empty."
             exit 1
           fi
-
-          case "$ASSET_FILE" in
-            *.apk) ;;
-            *)
-              echo "Error: Release asset $ASSET_FILE is not an APK file."
-              exit 1
-              ;;
-          esac
 
           cat << EOF > release_notes.md
           ### بروزرسانی نرم‌افزار حسابدار پیامکی (نسخه ${VERSION_NAME})
@@ -224,22 +234,62 @@ jobs:
           - **Version Name**: ${VERSION_NAME}
           - **Version Code**: ${VERSION_CODE}
           - **Run Number**: ${GITHUB_RUN_NUMBER}
+          - **APK Filename**: ${ASSET_NAME}
+          - **APK Size**: ${LOCAL_APK_SIZE} bytes
+          - **APK SHA-256**: ${APK_SHA256}
           - **Signing SHA-256**: ${SIGNING_SHA256}
           - **Keystore Source**: ${KEYSTORE_SOURCE}
           - **Source Commit**: ${GITHUB_SHA}
           - **Signing**: امضاشده با کلید ثابت پروژه (قابل نصب مستقیم به صورت بروزرسانی روی نسخه قبلی بدون حذف اطلاعات).
           EOF
 
-          gh release create "$RELEASE_TAG" "$ASSET_FILE" \
-            --title "$RELEASE_TITLE" \
-            --notes-file release_notes.md \
-            --target "${GITHUB_SHA}" \
-            --latest
+          # 1. Idempotently create or update the GitHub Release metadata first
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Release ${RELEASE_TAG} already exists; updating release notes and metadata..."
+            gh release edit "$RELEASE_TAG" \
+              --title "$RELEASE_TITLE" \
+              --notes-file release_notes.md \
+              --latest
+          else
+            echo "Creating GitHub Release ${RELEASE_TAG}..."
+            gh release create "$RELEASE_TAG" \
+              --title "$RELEASE_TITLE" \
+              --notes-file release_notes.md \
+              --target "${GITHUB_SHA}" \
+              --latest
+          fi
+
+          # 2. Upload APK asset with retries and verify remote state + exact byte size
+          UPLOAD_VERIFIED="false"
+          for ATTEMPT in 1 2 3; do
+            echo "Uploading ${ASSET_NAME} to release ${RELEASE_TAG} (attempt ${ATTEMPT}/3)..."
+            if gh release upload "$RELEASE_TAG" "$ASSET_FILE" --clobber; then
+              REMOTE_INFO=$(gh release view "$RELEASE_TAG" --json assets --jq ".assets[] | select(.name == \"${ASSET_NAME}\") | \"\(.state)|\(.size)\"" | head -n 1 || true)
+              REMOTE_STATE="${REMOTE_INFO%%|*}"
+              REMOTE_SIZE="${REMOTE_INFO##*|}"
+              echo "Remote asset check: state=${REMOTE_STATE:-missing}, size=${REMOTE_SIZE:-0}, expected_size=${LOCAL_APK_SIZE}"
+
+              if [ "$REMOTE_STATE" = "uploaded" ] && [ "$REMOTE_SIZE" = "$LOCAL_APK_SIZE" ]; then
+                UPLOAD_VERIFIED="true"
+                echo "Verified: GitHub Release asset ${ASSET_NAME} is fully uploaded (${REMOTE_SIZE} bytes)."
+                break
+              fi
+            fi
+
+            echo "::warning::Upload verification failed on attempt ${ATTEMPT}/3; retrying in 5 seconds..."
+            sleep 5
+          done
 
           rm -f release_notes.md
 
+          if [ "$UPLOAD_VERIFIED" != "true" ]; then
+            echo "::error::Failed to verify complete upload of ${ASSET_NAME} (${LOCAL_APK_SIZE} bytes) to release ${RELEASE_TAG} after 3 attempts!"
+            exit 1
+          fi
+
       - name: Report APK download result
         if: always()
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -247,7 +297,9 @@ jobs:
           VERSION_NAME="${{ steps.prepare_asset.outputs.version_name }}"
           SIGNING_SHA256="${{ steps.signing_key.outputs.signing_sha256 }}"
           KEYSTORE_SOURCE="${{ steps.signing_key.outputs.keystore_source }}"
-          if [ "${GITHUB_RUN_ATTEMPT}" = "1" ]; then
+          LOCAL_APK_SIZE="${{ steps.prepare_asset.outputs.apk_size }}"
+          APK_SHA256="${{ steps.prepare_asset.outputs.apk_sha256 }}"
+          if [ "${GITHUB_RUN_ATTEMPT:-1}" = "1" ]; then
             RELEASE_TAG="v${VERSION_NAME}"
           else
             RELEASE_TAG="v${VERSION_NAME}-a${GITHUB_RUN_ATTEMPT}"
@@ -261,7 +313,7 @@ jobs:
           echo "=========================================="
 
           if [ "$RELEASE_OUTCOME" = "success" ]; then
-            echo "GitHub Release published successfully!"
+            echo "GitHub Release published and verified successfully!"
             gh release view "$RELEASE_TAG" || true
 
             RELEASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/tag/${RELEASE_TAG}"
@@ -269,38 +321,40 @@ jobs:
             echo "Release Title: ${RELEASE_TITLE}"
             echo "Release Page: ${RELEASE_URL}"
             echo "APK Asset Name: ${ASSET_NAME}"
+            echo "APK Size: ${LOCAL_APK_SIZE} bytes"
+            echo "APK SHA-256: ${APK_SHA256}"
             echo "Version Code: ${VERSION_CODE}"
             echo "Keystore Source: ${KEYSTORE_SOURCE}"
             echo "Signing SHA-256: ${SIGNING_SHA256}"
 
             {
-              echo "### 🚀 Debug APK Build & Release Succeeded"
+              echo "### 🚀 Debug APK Build & Release Verified"
               echo ""
               echo "- **Release Tag**: \`${RELEASE_TAG}\`"
               echo "- **Release Title**: ${RELEASE_TITLE}"
               echo "- **Version Code**: \`${VERSION_CODE}\`"
+              echo "- **APK Filename**: \`${ASSET_NAME}\`"
+              echo "- **APK Size**: \`${LOCAL_APK_SIZE} bytes\`"
+              echo "- **APK SHA-256**: \`${APK_SHA256}\`"
               echo "- **Keystore Source**: \`${KEYSTORE_SOURCE}\`"
               echo "- **Signing SHA-256**: \`${SIGNING_SHA256}\`"
               echo "- **Download Direct APK**: [View GitHub Release](${RELEASE_URL})"
-              echo "- **APK Filename**: \`${ASSET_NAME}\`"
               echo ""
-              echo "The debug APK is signed with the persistent project key and is directly installable as an in-place update on your phone."
+              echo "The debug APK was uploaded, byte-size verified on GitHub Releases, and signed with the persistent project key."
               echo ""
               echo "> **Backup**: The standard GitHub Actions artifact \`app-debug-apk\` is also preserved and available in the run summary."
             } >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "::warning::GitHub Release publishing did not succeed or was skipped."
-            echo "Notice: The APK build and Actions artifact upload succeeded."
-            echo "The debug APK is preserved as the GitHub Actions artifact: app-debug-apk"
+            echo "::error::GitHub Release publishing or asset verification failed."
+            echo "The built debug APK is still available as the GitHub Actions artifact: app-debug-apk"
 
             {
-              echo "### ⚠️ APK Build Succeeded (Release Publishing Warning)"
+              echo "### ❌ GitHub Release APK Upload Failed Verification"
               echo ""
-              echo "- **Build Status**: Successful"
               echo "- **Version Code**: \`${VERSION_CODE}\`"
+              echo "- **APK Filename**: \`${ASSET_NAME}\`"
               echo "- **Keystore Source**: \`${KEYSTORE_SOURCE}\`"
               echo "- **Signing SHA-256**: \`${SIGNING_SHA256}\`"
-              echo "- **Artifact**: The debug APK was preserved as the GitHub Actions artifact named \`app-debug-apk\`."
-              echo "- **Notice**: Release publishing encountered an issue, but the built APK was not lost. You can download the APK from the **Artifacts** section of this workflow run."
+              echo "- **Backup Artifact**: \`app-debug-apk\` is preserved in the Artifacts section."
             } >> "$GITHUB_STEP_SUMMARY"
           fi

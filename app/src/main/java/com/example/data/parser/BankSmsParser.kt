@@ -89,7 +89,7 @@ object BankSmsParser {
         val isExplicitToman = normalized.contains("تومان") || normalized.contains("تومن") ||
             normalized.contains("toman", ignoreCase = true)
         val isExplicitRial = normalized.contains("ریال") || normalized.contains("rial", ignoreCase = true)
-        val amountRaw = detectAmount(normalized)
+        val amountRaw = detectAmount(normalized, detectedCard)
         val originalAmount = amountRaw ?: 0L
         val smsIsRial = when {
             isExplicitToman -> false
@@ -160,7 +160,9 @@ object BankSmsParser {
     }
 
     private fun stripBidiControls(input: String): String {
-        return input.replace(Regex("[\u200E\u200F\u202A-\u202E\u2066-\u2069\uFEFF]"), "")
+        return input
+            .replace(Regex("[\u200E\u200F\u202A-\u202E\u2066-\u2069\uFEFF]"), "")
+            .replace(Regex("[\u2212\u2013\u2014]"), "-")
     }
 
     private fun findBestMatchingTemplate(
@@ -340,16 +342,28 @@ object BankSmsParser {
         return "کارت اصلی"
     }
 
-    private fun detectIsDeposit(text: String, matchedTemplate: BankSmsTemplate? = null): Boolean {
-        // Remove date-time, balance, account, and tracking tokens so "-" in dates/balances never causes false withdrawals
-        val textWithoutDatesAndBalances = text
+    private fun sanitizeTextForSignAndAmount(text: String): String {
+        return text
             .lines()
             .filterNot { Regex("^\\s*(?:مانده|موجودی|موجودى)(?:\\s|[:\\-\\d]|$)").containsMatchIn(it) }
             .joinToString("\n")
             .replace(Regex("(?:مانده|موجودی|موجودى)\\s*[:\\-]?\\s*[\\d,]+(?:\\s*(?:ریال|تومان|تومن))?"), " ")
-            .replace(Regex("(?:شماره\\s*حساب|شماره\\s*کارت|حساب|کارت|پیگیری|رهگیری|ارجاع|شعبه)\\s*[:\\-]?\\s*[\\d.-]+"), " ")
+            // Strip 16-digit / masked card patterns with dashes or asterisks (e.g. 6037-9918-****-1234)
+            .replace(Regex("\\b\\d{4}[\\s\\-][*xX\\d]{4}[\\s\\-][*xX\\d]{4}[\\s\\-]\\d{4}\\b"), " ")
+            .replace(Regex("(?:\\b\\d{4,6})?[*xX]{2,}\\s*\\d{4}\\b"), " ")
+            // Strip account, card, tracking, reference, terminal, branch, and phone identifiers
+            .replace(
+                Regex("(?:شماره\\s*حساب|شماره\\s*کارت|شماره\\s*پیگیری|کد\\s*پیگیری|شماره\\s*مرجع|حساب|کارت|پیگیری|رهگیری|ارجاع|مرجع|سند|شعبه|ترمینال|پایانه|پذیرنده|تلفن)\\s*[:\\-]?\\s*[\\d.*xX-]+"),
+                " "
+            )
+            // Strip Shamsi dates and date-time tokens
             .replace(Regex("\\d{2,4}[/-]\\d{1,2}[/-]\\d{1,2}(?:\\s*[- ]\\s*\\d{1,2}:\\d{2})?"), " ")
             .replace(Regex("(?m)(?:^|\\s)\\d{1,2}[/-]\\d{1,2}\\s*-\\s*\\d{1,2}:\\d{2}"), " ")
+    }
+
+    private fun detectIsDeposit(text: String, matchedTemplate: BankSmsTemplate? = null): Boolean {
+        // Remove date-time, balance, card, account, and tracking tokens so "-" never causes false withdrawals
+        val textWithoutDatesAndBalances = sanitizeTextForSignAndAmount(text)
 
         // 1. Strict rule: trailing or leading + (Deposit) and - (Withdrawal) on amounts, even glued to Persian text (e.g., پایا3,268,000+)
         val amountMinus = Regex("(?<![/\\d:])(?:\\d{1,3}(?:,\\d{3})+|\\d{3,})\\s*\\-(?!\\s*\\d)|(?<![/\\d:])\\-\\s*(?:\\d{1,3}(?:,\\d{3})+|\\d{3,})(?![/\\d:])").find(textWithoutDatesAndBalances)
@@ -385,45 +399,42 @@ object BankSmsParser {
         }
     }
 
-    private fun detectAmount(text: String): Long? {
-        // Exclude balance, account, card, and tracking expressions so non-amount numbers never inflate sums
-        val textWithoutBalance = text
-            .lines()
-            .filterNot { Regex("^\\s*(?:مانده|موجودی|موجودى)(?:\\s|[:\\-\\d]|$)").containsMatchIn(it) }
-            .joinToString("\n")
-            .replace(Regex("(?:مانده|موجودی|موجودى)\\s*[:\\-]?\\s*[\\d,]+(?:\\s*(?:ریال|تومان|تومن))?"), " ")
-            .replace(Regex("(?:شماره\\s*حساب|شماره\\s*کارت|حساب|کارت|پیگیری|رهگیری|ارجاع|تلفن)\\s*[:\\-]?\\s*[\\d.*xX-]+"), " ")
-
-        val textCleanedForAmounts = textWithoutBalance
-            .replace(Regex("\\d{2,4}[/-]\\d{1,2}[/-]\\d{1,2}(?:\\s*[- ]\\s*\\d{1,2}:\\d{2})?"), " ")
-            .replace(Regex("(?m)(?:^|\\s)\\d{1,2}[/-]\\d{1,2}\\s*-\\s*\\d{1,2}:\\d{2}"), " ")
+    private fun detectAmount(text: String, detectedCard: String = ""): Long? {
+        // Exclude balance, masked card, account, tracking, and date expressions so non-amount numbers never inflate sums
+        val textCleanedForAmounts = sanitizeTextForSignAndAmount(text)
 
         val amountPatterns = listOf(
             // 1. Amount with trailing sign (e.g., 1,150,000- or پایا3,268,000+)
             Regex("(?<![/\\d:])(\\d{1,3}(?:,\\d{3})+|\\d{4,})\\s*[+\\-](?!\\s*\\d)"),
             // 2. Amount with leading sign (e.g., -1,150,000 or +3,268,000)
             Regex("(?<![/\\d:])[+\\-]\\s*(\\d{1,3}(?:,\\d{3})+|\\d{4,})(?![/\\d:])"),
-            // 3. Keyword followed by optional colon/space and amount (e.g., واریز14,625 or مبلغ: 150,000)
-            Regex("(?:مبلغ|واریز|برداشت|خرید|کسر|پایا|ساتنا|انتقال)\\s*[:\\-]?\\s*([\\d,]+)"),
-            // 4. Explicit currency suffix
+            // 3. Explicit "مبلغ" label (highest keyword priority)
+            Regex("مبلغ\\s*[:\\-]?\\s*([\\d,]+)"),
+            // 4. Explicit currency suffix (e.g., 450,000 ریال or 120,000 تومان)
             Regex("([\\d,]{3,})\\s*(?:ریال|تومان|تومن)"),
-            // 5. Comma-formatted standalone amount
-            Regex("(\\d{1,3}(?:,\\d{3})+)")
+            // 5. Transaction verb directly followed by amount (e.g., واریز14,625 or برداشت: 450,000)
+            Regex("(?:واریز|برداشت|کسر|پایا|ساتنا)\\s*[:\\-]?\\s*([\\d,]+)"),
+            // 6. Comma-formatted standalone amount
+            Regex("(\\d{1,3}(?:,\\d{3})+)"),
+            // 7. Generic purchase/transfer keyword followed by number
+            Regex("(?:خرید|انتقال)\\s*[:\\-]?\\s*([\\d,]+)")
         )
 
         val balanceRaw = detectBalance(text)
+        val cleanCardDigits = detectedCard.replace(Regex("[^\\d]"), "")
 
         for (pattern in amountPatterns) {
-            val matches = pattern.findAll(textCleanedForAmounts)
+            val matches = pattern.findAll(textCleanedForAmounts).toList()
             for (match in matches) {
-                val numStr = match.groupValues[1]
-                val clean = numStr.replace(",", "").trim().toLongOrNull()
-                if (clean != null && clean >= 100L) {
-                    if (balanceRaw != null && clean == balanceRaw && matches.count() > 1) {
-                        continue
-                    }
-                    return clean
-                }
+                val numStr = match.groupValues[1].trim()
+                val rawDigits = numStr.replace(",", "")
+                val clean = rawDigits.toLongOrNull() ?: continue
+                if (clean < 100L) continue
+                // Guard against mistaking an account/card number for a transaction amount
+                if (cleanCardDigits.length >= 6 && rawDigits == cleanCardDigits) continue
+                if (!numStr.contains(",") && rawDigits.length >= 10 && rawDigits.startsWith("3003")) continue
+                if (balanceRaw != null && clean == balanceRaw && matches.size > 1) continue
+                return clean
             }
         }
         return null
