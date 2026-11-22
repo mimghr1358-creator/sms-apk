@@ -18,11 +18,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Temurin Java 17
+      - name: Set up Temurin Java 21
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
 
       - name: Verify Java environment
         run: |
@@ -45,29 +45,75 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
+      - name: Prepare Android SDK licenses and API 36.1
+        shell: bash
+        run: |
+          SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          echo "Android SDK directory: ${SDK_DIR:-unset}"
+          SDKMANAGER=""
+          if [ -n "$SDK_DIR" ]; then
+            if [ -x "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" ]; then
+              SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+            else
+              SDKMANAGER=$(find "$SDK_DIR" -maxdepth 4 -type f -name "sdkmanager" 2>/dev/null | sort -V | tail -n 1 || true)
+            fi
+          fi
+
+          if [ -n "$SDKMANAGER" ] && [ -x "$SDKMANAGER" ]; then
+            echo "Accepting Android SDK licenses using $SDKMANAGER..."
+            yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses >/dev/null 2>&1 || true
+            echo "Ensuring required Android SDK packages (platforms;android-36.1, build-tools;36.0.0)..."
+            "$SDKMANAGER" --sdk_root="$SDK_DIR" "platforms;android-36.1" "build-tools;36.0.0" "platform-tools" || true
+          else
+            echo "::warning::sdkmanager not found under ${SDK_DIR:-unset}; relying on AGP SDK auto-download."
+          fi
+
       - name: Restore persistent debug keystore
         id: signing_key
+        shell: bash
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
+          set -euo pipefail
           KEYSTORE_SOURCE=""
 
+          validate_keystore() {
+            [ -f ./debug.keystore ] && [ -s ./debug.keystore ] && \
+              "$JAVA_HOME/bin/keytool" -list -v -keystore ./debug.keystore -storepass android -alias androiddebugkey >/dev/null 2>&1
+          }
+
           if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            echo "Restoring persistent debug.keystore from GitHub secret DEBUG_KEYSTORE_BASE64..."
-            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > ./debug.keystore
-            KEYSTORE_SOURCE="secret:DEBUG_KEYSTORE_BASE64"
-          elif [ -f ./debug.keystore.base64 ]; then
-            echo "Restoring persistent debug.keystore from ./debug.keystore.base64..."
-            tr -d '\r\n ' < ./debug.keystore.base64 | base64 -d > ./debug.keystore
-            KEYSTORE_SOURCE="file:debug.keystore.base64"
-          elif [ -f ./.github/ci-signing-bundle.txt ]; then
-            echo "Restoring persistent debug.keystore from ./.github/ci-signing-bundle.txt..."
-            tr -d '\r\n ' < ./.github/ci-signing-bundle.txt | base64 -d > ./debug.keystore
-            KEYSTORE_SOURCE="file:.github/ci-signing-bundle.txt"
+            echo "Attempting to restore debug.keystore from GitHub secret DEBUG_KEYSTORE_BASE64..."
+            if printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > ./debug.keystore 2>/dev/null && validate_keystore; then
+              KEYSTORE_SOURCE="secret:DEBUG_KEYSTORE_BASE64"
+            else
+              echo "::warning::GitHub secret DEBUG_KEYSTORE_BASE64 could not be verified as a valid androiddebugkey keystore; falling back to repository keystore bundle."
+              rm -f ./debug.keystore
+            fi
           fi
 
-          if [ ! -f ./debug.keystore ] || [ ! -s ./debug.keystore ]; then
-            echo "::error::Persistent debug.keystore source not found! Refusing to generate a random temporary keystore because that causes Android package-conflict errors on update."
+          if [ -z "$KEYSTORE_SOURCE" ] && [ -f ./debug.keystore.base64 ]; then
+            echo "Restoring persistent debug.keystore from ./debug.keystore.base64..."
+            tr -d '\r\n ' < ./debug.keystore.base64 | base64 -d > ./debug.keystore
+            if validate_keystore; then
+              KEYSTORE_SOURCE="file:debug.keystore.base64"
+            else
+              rm -f ./debug.keystore
+            fi
+          fi
+
+          if [ -z "$KEYSTORE_SOURCE" ] && [ -f ./.github/ci-signing-bundle.txt ]; then
+            echo "Restoring persistent debug.keystore from ./.github/ci-signing-bundle.txt..."
+            tr -d '\r\n ' < ./.github/ci-signing-bundle.txt | base64 -d > ./debug.keystore
+            if validate_keystore; then
+              KEYSTORE_SOURCE="file:.github/ci-signing-bundle.txt"
+            else
+              rm -f ./debug.keystore
+            fi
+          fi
+
+          if [ -z "$KEYSTORE_SOURCE" ] || [ ! -f ./debug.keystore ] || [ ! -s ./debug.keystore ]; then
+            echo "::error::Persistent debug.keystore source not found or invalid! Refusing to generate a random temporary keystore because that causes Android package-conflict errors on update."
             exit 1
           fi
 
@@ -89,14 +135,21 @@ jobs:
           echo "Persistent debug keystore is verified and ready."
 
       - name: Build debug APK
-        run: gradle :app:assembleDebug --stacktrace --no-daemon
+        run: >
+          gradle :app:assembleDebug
+          --stacktrace
+          --no-daemon
+          --no-configuration-cache
+          -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
+          -Dorg.gradle.workers.max=2
 
       - name: Verify debug APK and signing certificate
+        shell: bash
         run: |
+          set -euo pipefail
           EXPECTED_APK="app/build/outputs/apk/debug/app-debug.apk"
           if [ ! -f "$EXPECTED_APK" ]; then
-            echo "Error: Expected debug APK not found at $EXPECTED_APK"
-            echo "Searching only inside app/build/outputs/apk:"
+            echo "::error::Expected debug APK not found at $EXPECTED_APK"
             if [ -d "app/build/outputs/apk" ]; then
               find app/build/outputs/apk -maxdepth 3 -type f -name "*.apk"
             fi
@@ -104,14 +157,14 @@ jobs:
           fi
 
           if [ ! -s "$EXPECTED_APK" ]; then
-            echo "Error: Discovered APK file $EXPECTED_APK is empty."
+            echo "::error::Discovered APK file $EXPECTED_APK is empty."
             exit 1
           fi
 
           case "$EXPECTED_APK" in
             *.apk) ;;
             *)
-              echo "Error: File $EXPECTED_APK does not have the .apk extension."
+              echo "::error::File $EXPECTED_APK does not have the .apk extension."
               exit 1
               ;;
           esac
@@ -120,22 +173,24 @@ jobs:
           SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           APKSIGNER=""
           if [ -n "$SDK_DIR" ] && [ -d "$SDK_DIR/build-tools" ]; then
-            APKSIGNER=$(find "$SDK_DIR/build-tools" -maxdepth 2 -name "apksigner" 2>/dev/null | sort -V | tail -n 1)
+            APKSIGNER=$(find "$SDK_DIR/build-tools" -maxdepth 2 -name "apksigner" 2>/dev/null | sort -V | tail -n 1 || true)
           fi
 
           if [ -n "$APKSIGNER" ] && [ -x "$APKSIGNER" ]; then
             echo "Verifying APK signature with $APKSIGNER..."
             APK_CERT_OUT=$("$APKSIGNER" verify --print-certs "$EXPECTED_APK")
             echo "$APK_CERT_OUT"
-            APK_SHA256_CLEAN=$(printf '%s\n' "$APK_CERT_OUT" | grep -i 'SHA-256 digest:' | head -n 1 | awk -F':' '{print $2}' | tr -d ' \r\n' | tr '[:upper:]' '[:lower:]')
+            APK_SHA256_CLEAN=$(printf '%s\n' "$APK_CERT_OUT" | grep -i 'SHA-256 digest:' | head -n 1 | sed -E 's/.*SHA-256 digest:[[:space:]]*//I' | tr -d ': \r\n' | tr '[:upper:]' '[:lower:]')
             if [ -n "$APK_SHA256_CLEAN" ] && [ "$APK_SHA256_CLEAN" != "$EXPECTED_SHA256_CLEAN" ]; then
               echo "::error::APK SHA-256 ($APK_SHA256_CLEAN) does not match persistent keystore SHA-256 ($EXPECTED_SHA256_CLEAN)!"
               exit 1
             fi
             echo "Verified: APK signature matches persistent keystore!"
+          else
+            echo "::warning::apksigner not found; skipped APK signature verification."
           fi
 
-          echo "APK successfully verified at: $EXPECTED_APK"
+          echo "APK successfully verified at: $EXPECTED_APK ($(stat -c%s "$EXPECTED_APK") bytes)"
 
       - name: Upload debug APK artifact
         uses: actions/upload-artifact@v4
@@ -156,12 +211,13 @@ jobs:
             REPO_CLEAN="app"
           fi
 
+          RUN_NUMBER="${GITHUB_RUN_NUMBER:-1}"
           RUN_ATTEMPT="${GITHUB_RUN_ATTEMPT:-1}"
           if [ "$RUN_ATTEMPT" -gt 9 ]; then
             RUN_ATTEMPT=9
           fi
-          VERSION_CODE=$((1000 + GITHUB_RUN_NUMBER * 10 + RUN_ATTEMPT))
-          VERSION_NAME="1.3.${GITHUB_RUN_NUMBER}"
+          VERSION_CODE=$((1000 + RUN_NUMBER * 10 + RUN_ATTEMPT))
+          VERSION_NAME="1.3.${RUN_NUMBER}"
           ASSET_NAME="${REPO_CLEAN}-v${VERSION_NAME}.apk"
           ASSET_DIR="${RUNNER_TEMP}/release-asset"
           mkdir -p "$ASSET_DIR"
@@ -244,32 +300,36 @@ jobs:
           EOF
 
           # 1. Idempotently create or update the GitHub Release metadata first
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+          if gh release view "$RELEASE_TAG" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             echo "Release ${RELEASE_TAG} already exists; updating release notes and metadata..."
             gh release edit "$RELEASE_TAG" \
+              --repo "${GITHUB_REPOSITORY}" \
               --title "$RELEASE_TITLE" \
               --notes-file release_notes.md \
               --latest
           else
             echo "Creating GitHub Release ${RELEASE_TAG}..."
             gh release create "$RELEASE_TAG" \
+              --repo "${GITHUB_REPOSITORY}" \
               --title "$RELEASE_TITLE" \
               --notes-file release_notes.md \
               --target "${GITHUB_SHA}" \
               --latest
           fi
 
-          # 2. Upload APK asset with retries and verify remote state + exact byte size
+          # 2. Upload APK asset with retries and verify via GitHub REST API (exact endpoint used by the Android app)
           UPLOAD_VERIFIED="false"
           for ATTEMPT in 1 2 3; do
             echo "Uploading ${ASSET_NAME} to release ${RELEASE_TAG} (attempt ${ATTEMPT}/3)..."
-            if gh release upload "$RELEASE_TAG" "$ASSET_FILE" --clobber; then
-              REMOTE_INFO=$(gh release view "$RELEASE_TAG" --json assets --jq ".assets[] | select(.name == \"${ASSET_NAME}\") | \"\(.state)|\(.size)\"" | head -n 1 || true)
-              REMOTE_STATE="${REMOTE_INFO%%|*}"
-              REMOTE_SIZE="${REMOTE_INFO##*|}"
-              echo "Remote asset check: state=${REMOTE_STATE:-missing}, size=${REMOTE_SIZE:-0}, expected_size=${LOCAL_APK_SIZE}"
+            if gh release upload "$RELEASE_TAG" "$ASSET_FILE" --repo "${GITHUB_REPOSITORY}" --clobber; then
+              sleep 2
+              REMOTE_INFO=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}" \
+                --jq ".assets[] | select(.name == \"${ASSET_NAME}\") | \"\(.state // \"unknown\")|\(.size // 0)|\(.browser_download_url // \"\")\"" \
+                2>/dev/null | head -n 1 || true)
+              IFS='|' read -r REMOTE_STATE REMOTE_SIZE REMOTE_URL <<< "${REMOTE_INFO}"
+              echo "Remote REST API check: state=${REMOTE_STATE:-missing}, size=${REMOTE_SIZE:-0}, expected_size=${LOCAL_APK_SIZE}, url=${REMOTE_URL:-none}"
 
-              if [ "$REMOTE_STATE" = "uploaded" ] && [ "$REMOTE_SIZE" = "$LOCAL_APK_SIZE" ]; then
+              if [ "${REMOTE_STATE:-}" = "uploaded" ] && [ "${REMOTE_SIZE:-0}" = "${LOCAL_APK_SIZE}" ] && [ -n "${REMOTE_URL:-}" ]; then
                 UPLOAD_VERIFIED="true"
                 echo "Verified: GitHub Release asset ${ASSET_NAME} is fully uploaded (${REMOTE_SIZE} bytes)."
                 break
@@ -314,7 +374,7 @@ jobs:
 
           if [ "$RELEASE_OUTCOME" = "success" ]; then
             echo "GitHub Release published and verified successfully!"
-            gh release view "$RELEASE_TAG" || true
+            gh release view "$RELEASE_TAG" --repo "${GITHUB_REPOSITORY}" || true
 
             RELEASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/tag/${RELEASE_TAG}"
             echo "Release Tag: ${RELEASE_TAG}"

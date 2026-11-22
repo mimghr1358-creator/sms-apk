@@ -13,8 +13,8 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    val githubRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.trim()?.toIntOrNull()
-    val githubRunAttempt = System.getenv("GITHUB_RUN_ATTEMPT")?.trim()?.toIntOrNull()?.coerceIn(1, 9) ?: 1
+    val githubRunNumber = providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.trim()?.toIntOrNull()
+    val githubRunAttempt = providers.environmentVariable("GITHUB_RUN_ATTEMPT").orNull?.trim()?.toIntOrNull()?.coerceIn(1, 9) ?: 1
     val computedVersionCode = if (githubRunNumber != null && githubRunNumber > 0) {
       1000 + (githubRunNumber * 10) + githubRunAttempt
     } else {
@@ -25,7 +25,7 @@ android {
     } else {
       "1.3.0"
     }
-    val githubRepo = (System.getenv("GITHUB_REPOSITORY") ?: "")
+    val githubRepo = (providers.environmentVariable("GITHUB_REPOSITORY").orNull ?: "")
       .trim()
       .replace("\"", "")
 
