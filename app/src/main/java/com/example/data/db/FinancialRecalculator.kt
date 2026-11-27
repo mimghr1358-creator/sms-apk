@@ -1,10 +1,12 @@
 package com.example.data.db
 
+import android.content.Context
 import com.example.data.model.BankCard
 import com.example.data.model.BankSmsTemplate
 import com.example.data.model.CategoryRule
 import com.example.data.model.Transaction
 import com.example.data.parser.BankSmsParser
+import com.example.data.sms.SmsImportManager
 import com.example.util.JalaliCalendar
 import com.example.util.NumberFormatUtils
 
@@ -89,11 +91,24 @@ object FinancialRecalculator {
         val normalizedType = if (tx.isDeposit) "DEPOSIT" else "WITHDRAWAL"
 
         if (tx.rawSms.isNotBlank()) {
+            val hasExplicitDate = BankSmsParser.hasExplicitDate(tx.rawSms)
+            val currentShamsiYear = JalaliCalendar.now().year
+            val existingShamsiYear = if (tx.timestamp > 0L) {
+                JalaliCalendar.fromTimestamp(tx.timestamp).year
+            } else {
+                currentShamsiYear
+            }
+            val safeFallbackTs = if (tx.timestamp <= 0L || existingShamsiYear > currentShamsiYear) {
+                System.currentTimeMillis()
+            } else {
+                tx.timestamp
+            }
+
             val parsed = BankSmsParser.parse(
                 smsText = tx.rawSms,
                 customRules = rules,
                 templates = templates,
-                fallbackTimestampMillis = tx.timestamp
+                fallbackTimestampMillis = safeFallbackTs
             )
             if (parsed.isValid && parsed.amountRials > 0L) {
                 val fixedBank = if (normalizedBank == "نامشخص" && parsed.bankName != "نامشخص") {
@@ -112,6 +127,18 @@ object FinancialRecalculator {
                     fixedType == "WITHDRAWAL" && tx.category == "درآمد" -> "هزینه"
                     else -> tx.category
                 }
+                val fixedShamsiDate = if (hasExplicitDate) parsed.shamsiDate else normalizedDate
+                val fixedTimeString = if (hasExplicitDate && parsed.timeString.isNotBlank()) {
+                    parsed.timeString
+                } else {
+                    tx.timeString
+                }
+                val fixedTimestamp = if (hasExplicitDate && parsed.timestamp > 0L) {
+                    parsed.timestamp
+                } else {
+                    tx.timestamp
+                }
+
                 return tx.copy(
                     bankName = fixedBank,
                     cardNumber = fixedCard,
@@ -119,7 +146,9 @@ object FinancialRecalculator {
                     amount = parsed.amountRials.coerceAtLeast(0L),
                     balance = parsed.balanceRials ?: tx.balance?.coerceAtLeast(0L),
                     category = fixedCategory,
-                    shamsiDate = normalizedDate
+                    shamsiDate = fixedShamsiDate,
+                    timeString = fixedTimeString,
+                    timestamp = fixedTimestamp
                 )
             }
         }
@@ -189,7 +218,34 @@ object FinancialRecalculator {
             txDao.update(updatedTx)
         }
 
-        val allCards = cardDao.getAllCardsSync()
+        val allCards = cardDao.getAllCardsSync().toMutableList()
+        val existingCardNumbers = allCards.map { NumberFormatUtils.toEnglishDigits(it.cardNumber).trim() }.toMutableSet()
+
+        // Ensure every distinct bank account found in transactions (e.g. Bank Refah 70832304 & 391778596) has a card entry
+        var createdCardsCount = 0
+        plan.keptTransactions
+            .filter { tx ->
+                val cleanCard = NumberFormatUtils.toEnglishDigits(tx.cardNumber).trim()
+                cleanCard.isNotBlank() && cleanCard != "----" && cleanCard != "کارت اصلی"
+            }
+            .groupBy { NumberFormatUtils.toEnglishDigits(it.cardNumber).trim() }
+            .forEach { (cleanCard, txsForCard) ->
+                if (cleanCard !in existingCardNumbers) {
+                    val latestTx = txsForCard.maxByOrNull { it.timestamp } ?: txsForCard.last()
+                    val newCard = BankCard(
+                        bankName = latestTx.bankName.trim().ifBlank { "نامشخص" },
+                        cardNumber = cleanCard,
+                        cardTitle = "حساب ${latestTx.bankName.trim().ifBlank { "بانکی" }}",
+                        colorHex = SmsImportManager.colorHexForBank(latestTx.bankName),
+                        currentBalance = (txsForCard.filter { it.balance != null }.maxByOrNull { it.timestamp }?.balance ?: 0L).coerceAtLeast(0L)
+                    )
+                    cardDao.insert(newCard)
+                    allCards.add(newCard)
+                    existingCardNumbers.add(cleanCard)
+                    createdCardsCount++
+                }
+            }
+
         val cardsToUpdate = syncCardsFromTransactions(allCards, plan.keptTransactions)
         cardsToUpdate.forEach { updatedCard ->
             cardDao.update(updatedCard)
@@ -206,9 +262,26 @@ object FinancialRecalculator {
             checkedCount = allTxs.size,
             repairedCount = plan.updatedTransactions.size,
             removedDuplicatesCount = plan.duplicateIdsToDelete.size,
-            updatedCardsCount = cardsToUpdate.size,
+            updatedCardsCount = cardsToUpdate.size + createdCardsCount,
             totalIncomeRials = totalIncome,
             totalExpenseRials = totalExpense
         )
+    }
+
+    private const val REPAIR_PREFS_NAME = "financial_repair_prefs"
+    private const val KEY_REFAH_DATE_AMOUNT_REPAIR_V1 = "bank_refah_date_amount_repair_v1"
+
+    /**
+     * Runs a one-time automatic repair after app upgrade to fix previously misparsed
+     * Bank Refah dates (e.g., 1409/05/10 -> 1405/09/05) and truncated card-prefixed amounts.
+     */
+    suspend fun runOneTimeAutoRepairIfNeeded(context: Context, db: AppDatabase): Boolean {
+        val prefs = context.getSharedPreferences(REPAIR_PREFS_NAME, Context.MODE_PRIVATE)
+        if (prefs.getBoolean(KEY_REFAH_DATE_AMOUNT_REPAIR_V1, false)) {
+            return false
+        }
+        recalculateDatabaseInRials(db)
+        prefs.edit().putBoolean(KEY_REFAH_DATE_AMOUNT_REPAIR_V1, true).apply()
+        return true
     }
 }

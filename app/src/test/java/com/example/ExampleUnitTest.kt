@@ -749,6 +749,161 @@ class ExampleUnitTest {
         )
         assertTrue(result is com.example.data.update.AppUpdateState.Error)
     }
+
+    @Test
+    fun testBankRefahAccount70832304And391778596DateTimeAndCardAmount() {
+        val currentYear = JalaliCalendar.now().year
+
+        // Sample 1: Account 70832304 with کارت78,035,500- and 09/01-19:25
+        val smsCardWithdrawal = """
+            بانک رفاه
+            حساب70832304
+            کارت78,035,500-
+            مانده474,549,399
+            09/01-19:25
+        """.trimIndent()
+        val parsed1 = BankSmsParser.parse(smsCardWithdrawal)
+        assertTrue(parsed1.isValid)
+        assertEquals("بانک رفاه", parsed1.bankName)
+        assertEquals("70832304", parsed1.cardNumber)
+        assertEquals("WITHDRAWAL", parsed1.type)
+        assertEquals(78_035_500L, parsed1.amountRials)
+        assertEquals(474_549_399L, parsed1.balanceRials)
+        assertEquals(String.format(java.util.Locale.US, "%04d/09/01", currentYear), parsed1.shamsiDate)
+        assertEquals("19:25", parsed1.timeString)
+        assertEquals(
+            JalaliCalendar.parseShamsiToTimestamp(String.format(java.util.Locale.US, "%04d/09/01", currentYear), "19:25"),
+            parsed1.timestamp
+        )
+
+        // Sample 2: Account 391778596 with خرید10,000,000- and 09/04-22:10
+        val smsPurchase = """
+            بانک رفاه
+            حساب391778596
+            خرید10,000,000-
+            مانده28,172,627
+            09/04-22:10
+        """.trimIndent()
+        val parsed2 = BankSmsParser.parse(smsPurchase)
+        assertTrue(parsed2.isValid)
+        assertEquals("بانک رفاه", parsed2.bankName)
+        assertEquals("391778596", parsed2.cardNumber)
+        assertEquals("WITHDRAWAL", parsed2.type)
+        assertEquals(10_000_000L, parsed2.amountRials)
+        assertEquals(28_172_627L, parsed2.balanceRials)
+        assertEquals("خرید", parsed2.category)
+        assertEquals(String.format(java.util.Locale.US, "%04d/09/04", currentYear), parsed2.shamsiDate)
+        assertEquals("22:10", parsed2.timeString)
+        assertEquals(
+            JalaliCalendar.parseShamsiToTimestamp(String.format(java.util.Locale.US, "%04d/09/04", currentYear), "22:10"),
+            parsed2.timestamp
+        )
+
+        // Sample 3: Account 70832304 with پایا2,935,000+ and 09/05-10:04
+        val smsPayaDeposit = """
+            بانک رفاه
+            حساب70832304
+            پایا2,935,000+
+            مانده417,455,899
+            09/05-10:04
+        """.trimIndent()
+        val parsed3 = BankSmsParser.parse(smsPayaDeposit)
+        assertTrue(parsed3.isValid)
+        assertEquals("بانک رفاه", parsed3.bankName)
+        assertEquals("70832304", parsed3.cardNumber)
+        assertEquals("DEPOSIT", parsed3.type)
+        assertEquals(2_935_000L, parsed3.amountRials)
+        assertEquals(417_455_899L, parsed3.balanceRials)
+        assertEquals("درآمد", parsed3.category)
+        assertEquals(String.format(java.util.Locale.US, "%04d/09/05", currentYear), parsed3.shamsiDate)
+        assertEquals("10:04", parsed3.timeString)
+        assertEquals(
+            JalaliCalendar.parseShamsiToTimestamp(String.format(java.util.Locale.US, "%04d/09/05", currentYear), "10:04"),
+            parsed3.timestamp
+        )
+    }
+
+    @Test
+    fun testBankRefahBulkParseAndRecalculatorRepairsCorrupted1409Dates() {
+        val currentYear = JalaliCalendar.now().year
+        val bulkSms = """
+            بانک رفاه
+            حساب391778596
+            خرید10,000,000-
+            مانده28,172,627
+            09/04-22:10
+            بانک رفاه
+            حساب70832304
+            پایا2,935,000+
+            مانده417,455,899
+            09/05-10:04
+        """.trimIndent()
+
+        val bulkParsed = BankSmsParser.parseMultiple(bulkSms)
+        assertEquals(2, bulkParsed.size)
+        assertEquals("391778596", bulkParsed[0].cardNumber)
+        assertEquals(String.format(java.util.Locale.US, "%04d/09/04", currentYear), bulkParsed[0].shamsiDate)
+        assertEquals("22:10", bulkParsed[0].timeString)
+        assertEquals("70832304", bulkParsed[1].cardNumber)
+        assertEquals(String.format(java.util.Locale.US, "%04d/09/05", currentYear), bulkParsed[1].shamsiDate)
+        assertEquals("10:04", bulkParsed[1].timeString)
+
+        // Simulate previously corrupted DB transactions saved with year 1409 and truncated کارت amount
+        val corruptedTs1 = JalaliCalendar.parseShamsiToTimestamp("1409/01/19", "19:25")!!
+        val corruptedTs2 = JalaliCalendar.parseShamsiToTimestamp("1409/05/10", "10:04")!!
+        val corruptedList = listOf(
+            Transaction(
+                id = 10L,
+                bankName = "بانک رفاه",
+                cardNumber = "70832304",
+                type = "WITHDRAWAL",
+                amount = 35_500L, // truncated by old sanitizeTextForSignAndAmount bug
+                balance = 474_549_399L,
+                category = "هزینه",
+                description = "برداشت از حساب بانک رفاه",
+                timestamp = corruptedTs1,
+                shamsiDate = "1409/01/19",
+                timeString = "19:25",
+                rawSms = "بانک رفاه\nحساب70832304\nکارت78,035,500-\nمانده474,549,399\n09/01-19:25"
+            ),
+            Transaction(
+                id = 11L,
+                bankName = "بانک رفاه",
+                cardNumber = "70832304",
+                type = "DEPOSIT",
+                amount = 2_935_000L,
+                balance = 417_455_899L,
+                category = "درآمد",
+                description = "واریز پایا - بانک رفاه",
+                timestamp = corruptedTs2,
+                shamsiDate = "1409/05/10",
+                timeString = "10:04",
+                rawSms = "بانک رفاه\nحساب70832304\nپایا2,935,000+\nمانده417,455,899\n09/05-10:04"
+            )
+        )
+
+        val plan = com.example.data.db.FinancialRecalculator.reconcileTransactionsInRials(corruptedList)
+        assertEquals(2, plan.keptTransactions.size)
+        assertEquals(2, plan.updatedTransactions.size)
+
+        val fixed1 = plan.keptTransactions.first { it.id == 10L }
+        assertEquals(78_035_500L, fixed1.amount)
+        assertEquals(String.format(java.util.Locale.US, "%04d/09/01", currentYear), fixed1.shamsiDate)
+        assertEquals("19:25", fixed1.timeString)
+        assertEquals(
+            JalaliCalendar.parseShamsiToTimestamp(String.format(java.util.Locale.US, "%04d/09/01", currentYear), "19:25"),
+            fixed1.timestamp
+        )
+
+        val fixed2 = plan.keptTransactions.first { it.id == 11L }
+        assertEquals(2_935_000L, fixed2.amount)
+        assertEquals(String.format(java.util.Locale.US, "%04d/09/05", currentYear), fixed2.shamsiDate)
+        assertEquals("10:04", fixed2.timeString)
+        assertEquals(
+            JalaliCalendar.parseShamsiToTimestamp(String.format(java.util.Locale.US, "%04d/09/05", currentYear), "10:04"),
+            fixed2.timestamp
+        )
+    }
 }
 
 

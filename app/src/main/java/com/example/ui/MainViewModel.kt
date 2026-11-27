@@ -91,6 +91,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val existing = transactionDao.getAllTransactionsSync()
             if (existing.isEmpty()) {
                 seedDemoTransactions()
+            } else {
+                FinancialRecalculator.runOneTimeAutoRepairIfNeeded(application, db)
             }
         }
         // Automatically check GitHub public releases if repository is configured
@@ -591,7 +593,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     details.add("${NumberFormatUtils.toPersianDigits(newlyImported.toString())} پیامک جدید")
                 }
                 if (report.repairedCount > 0) {
-                    details.add("${NumberFormatUtils.toPersianDigits(report.repairedCount.toString())} اصلاح ریالی")
+                    details.add("${NumberFormatUtils.toPersianDigits(report.repairedCount.toString())} اصلاح تاریخ و ریال")
                 }
                 if (report.removedDuplicatesCount > 0) {
                     details.add("${NumberFormatUtils.toPersianDigits(report.removedDuplicatesCount.toString())} تکراری حذف شد")
