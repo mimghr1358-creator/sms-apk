@@ -59,6 +59,24 @@ object BankSmsParser {
         val cleanedText = stripBidiControls(smsText)
         val normalized = NumberFormatUtils.toEnglishDigits(cleanedText.trim())
 
+        if (isPasswordOrOtpSms(normalized)) {
+            val fallbackJalali = JalaliCalendar.fromTimestamp(fallbackTimestampMillis)
+            return ParsedSmsResult(
+                bankName = detectBankName(cleanedText, normalized, ""),
+                cardNumber = "----",
+                type = "WITHDRAWAL",
+                amountRials = 0L,
+                category = "سایر",
+                description = "",
+                shamsiDate = fallbackJalali.format(),
+                timeString = JalaliCalendar.formatTime(fallbackTimestampMillis),
+                timestamp = fallbackTimestampMillis,
+                rawSms = smsText,
+                isValid = false,
+                errorMessage = "این پیامک حاوی رمز بانکی است و تراکنش مالی محسوب نمی‌شود"
+            )
+        }
+
         // 1. Detect structural fields first so template matching can match by bank structure too
         val detectedCard = detectCardNumber(normalized)
         val detectedBank = detectBankName(cleanedText, normalized, detectedCard)
@@ -195,10 +213,40 @@ object BankSmsParser {
             .map { parse(it, customRules, templates) }
     }
 
+    private val passwordWordPattern = Regex(
+        "(?<![\\u0600-\\u06FFa-zA-Z])رمز(?:(?![\\u0600-\\u06FFa-zA-Z])|پویا|دوم|اول|یکبار|ورود|تایید|بانکی|کارت|اینترنتی)"
+    )
+
+    private val nonPasswordOtpKeywords = listOf(
+        "کد تایید", "کد ورود", "کد یکبار", "کد اعتبارسنجی",
+        "otp", "verification code", "passcode", "auth code"
+    )
+
+    /**
+     * Returns true for bank OTP / dynamic-password messages (e.g. any SMS containing the word "رمز"
+     * such as "رمز 1776553", "رمز پویا", "رمز دوم", or verification codes without an account balance).
+     * Word boundaries prevent false matches inside unrelated words like "قرمز", "هرمزگان", or "رمضان".
+     */
+    fun isPasswordOrOtpSms(smsText: String): Boolean {
+        if (smsText.isBlank()) return false
+        val normalized = NumberFormatUtils.toEnglishDigits(stripBidiControls(smsText).trim())
+        if (passwordWordPattern.containsMatchIn(normalized)) {
+            return true
+        }
+        val hasBalance = normalized.contains("مانده") || normalized.contains("موجودی")
+        if (!hasBalance && nonPasswordOtpKeywords.any { normalized.contains(it, ignoreCase = true) }) {
+            return true
+        }
+        return false
+    }
+
     private fun stripBidiControls(input: String): String {
         return input
             .replace(Regex("[\u200E\u200F\u202A-\u202E\u2066-\u2069\uFEFF]"), "")
             .replace(Regex("[\u2212\u2013\u2014]"), "-")
+            .replace('\u064A', '\u06CC') // Arabic ي -> Persian ی
+            .replace('\u0649', '\u06CC') // Arabic ى -> Persian ی
+            .replace('\u0643', '\u06A9') // Arabic ك -> Persian ک
     }
 
     private fun findBestMatchingTemplate(

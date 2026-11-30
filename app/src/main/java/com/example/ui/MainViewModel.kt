@@ -595,6 +595,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (report.repairedCount > 0) {
                     details.add("${NumberFormatUtils.toPersianDigits(report.repairedCount.toString())} اصلاح تاریخ و ریال")
                 }
+                if (report.removedOtpCount > 0) {
+                    details.add("${NumberFormatUtils.toPersianDigits(report.removedOtpCount.toString())} پیامک رمز حذف شد")
+                }
                 if (report.removedDuplicatesCount > 0) {
                     details.add("${NumberFormatUtils.toPersianDigits(report.removedDuplicatesCount.toString())} تکراری حذف شد")
                 }

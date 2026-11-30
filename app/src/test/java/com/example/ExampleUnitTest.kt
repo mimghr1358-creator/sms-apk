@@ -904,6 +904,93 @@ class ExampleUnitTest {
             fixed2.timestamp
         )
     }
+
+    @Test
+    fun testPasswordSmsContainingRamzIsRejectedAndPurged() {
+        val refahOtpSms = """
+            بانک رفاه
+            خريد
+            ايرانسل
+            مبلغ 815,310
+            رمز 1776553
+        """.trimIndent()
+
+        val refahTemplate = com.example.data.model.BankSmsTemplate(
+            bankName = "بانک رفاه",
+            templateTitle = "الگوی استاندارد بانک رفاه",
+            sampleSms = "بانک رفاه\nحساب70832304\nپایا2,935,000+\nمانده417,455,899\n09/05-10:04",
+            cardIdentifier = "70832304",
+            typePattern = "SIGN_INDICATOR",
+            defaultCategory = "درآمد",
+            isRial = true
+        )
+
+        assertTrue(BankSmsParser.isPasswordOrOtpSms(refahOtpSms))
+        assertTrue(BankSmsParser.isPasswordOrOtpSms("رمز:123456\nمبلغ 500,000"))
+        assertTrue(BankSmsParser.isPasswordOrOtpSms("بانک ملی\nرمزپویا 654321\nمبلغ 100,000 ریال"))
+
+        val parsedOtp = BankSmsParser.parse(refahOtpSms, templates = listOf(refahTemplate))
+        assertFalse(parsedOtp.isValid)
+        assertEquals(0L, parsedOtp.amountRials)
+        assertFalse(
+            com.example.data.sms.SmsImportManager.isBankTransactionSms(
+                refahOtpSms,
+                "REFAH",
+                parsedOtp
+            )
+        )
+
+        // Ensure unrelated Persian words containing the letters "رمز" (e.g. قرمز، هرمزگان) are NOT falsely rejected
+        val legitimateMerchantSms = """
+            بانک ملت
+            برداشت: 450,000 ریال
+            از: 1234
+            مانده: 12,350,000 ریال
+            1405/09/05 - 14:20
+            خرید از فروشگاه سیب قرمز هرمزگان
+        """.trimIndent()
+        assertFalse(BankSmsParser.isPasswordOrOtpSms(legitimateMerchantSms))
+        val parsedLegit = BankSmsParser.parse(legitimateMerchantSms)
+        assertTrue(parsedLegit.isValid)
+        assertEquals(450_000L, parsedLegit.amountRials)
+
+        // Ensure FinancialRecalculator purges previously imported "رمز" SMS from existing DB
+        val existingWithOtp = listOf(
+            Transaction(
+                id = 100L,
+                bankName = "بانک رفاه",
+                cardNumber = "70832304",
+                type = "WITHDRAWAL",
+                amount = 815_310L,
+                balance = null,
+                category = "خرید",
+                description = "خرید: ایرانسل",
+                timestamp = 1700000000000L,
+                shamsiDate = "1405/09/05",
+                timeString = "12:00",
+                rawSms = refahOtpSms
+            ),
+            Transaction(
+                id = 101L,
+                bankName = "بانک رفاه",
+                cardNumber = "70832304",
+                type = "DEPOSIT",
+                amount = 2_935_000L,
+                balance = 417_455_899L,
+                category = "درآمد",
+                description = "واریز پایا - بانک رفاه",
+                timestamp = 1700000001000L,
+                shamsiDate = "1405/09/05",
+                timeString = "10:04",
+                rawSms = "بانک رفاه\nحساب70832304\nپایا2,935,000+\nمانده417,455,899\n09/05-10:04"
+            )
+        )
+
+        val plan = com.example.data.db.FinancialRecalculator.reconcileTransactionsInRials(existingWithOtp)
+        assertEquals(listOf(100L), plan.invalidOtpIdsToDelete)
+        assertEquals(1, plan.keptTransactions.size)
+        assertEquals(101L, plan.keptTransactions.first().id)
+    }
 }
 
 

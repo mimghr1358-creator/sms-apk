@@ -59,29 +59,22 @@ object SmsImportManager {
         senderAddress: String?,
         parsed: ParsedSmsResult
     ): Boolean {
+        if (BankSmsParser.isPasswordOrOtpSms(rawSms)) return false
         if (!parsed.isValid || parsed.amountRials <= 0L) return false
 
         val normalized = NumberFormatUtils.toEnglishDigits(rawSms)
+            .replace('\u064A', '\u06CC')
+            .replace('\u0649', '\u06CC')
+            .replace('\u0643', '\u06A9')
         val hasBalanceOrAmountIndicator =
             normalized.contains("مانده") ||
                 normalized.contains("موجودی") ||
-                normalized.contains("موجودى") ||
                 normalized.contains("واریز") ||
                 normalized.contains("برداشت") ||
                 normalized.contains("پایا") ||
                 normalized.contains("ساتنا") ||
                 normalized.contains("خرید") ||
                 normalized.contains(Regex("(?<![/\\d:])(?:\\d{1,3}(?:,\\d{3})+|\\d{4,})[+\\-]"))
-
-        // Reject OTP / verification messages unless they clearly contain a balance/transaction
-        val otpKeywords = listOf(
-            "کد تایید", "کد ورود", "رمز پویا", "رمز دوم", "رمز یکبار",
-            "otp", "verification code", "passcode", "auth code"
-        )
-        val looksLikeOtp = otpKeywords.any { normalized.contains(it, ignoreCase = true) }
-        if (looksLikeOtp && !normalized.contains("مانده") && !normalized.contains("موجودی")) {
-            return false
-        }
 
         // Accept if matched a learned template or recognized bank with transaction indicator
         if (parsed.matchedTemplateTitle != null) return true

@@ -16,13 +16,15 @@ data class RecalculationReport(
     val removedDuplicatesCount: Int,
     val updatedCardsCount: Int,
     val totalIncomeRials: Long,
-    val totalExpenseRials: Long
+    val totalExpenseRials: Long,
+    val removedOtpCount: Int = 0
 )
 
 data class TransactionReconciliationPlan(
     val keptTransactions: List<Transaction>,
     val updatedTransactions: List<Transaction>,
-    val duplicateIdsToDelete: List<Long>
+    val duplicateIdsToDelete: List<Long>,
+    val invalidOtpIdsToDelete: List<Long> = emptyList()
 )
 
 /**
@@ -48,11 +50,17 @@ object FinancialRecalculator {
         val kept = mutableListOf<Transaction>()
         val updated = mutableListOf<Transaction>()
         val duplicateIds = mutableListOf<Long>()
+        val invalidOtpIds = mutableListOf<Long>()
 
         val seenRawSms = HashSet<String>()
         val seenCompositeKeys = HashSet<String>()
 
         for (tx in ordered) {
+            if (tx.rawSms.isNotBlank() && BankSmsParser.isPasswordOrOtpSms(tx.rawSms)) {
+                invalidOtpIds.add(tx.id)
+                continue
+            }
+
             val repaired = repairSingleTransaction(tx, rules, templates)
 
             val rawKey = NumberFormatUtils.toEnglishDigits(repaired.rawSms).trim()
@@ -76,7 +84,8 @@ object FinancialRecalculator {
         return TransactionReconciliationPlan(
             keptTransactions = kept,
             updatedTransactions = updated,
-            duplicateIdsToDelete = duplicateIds
+            duplicateIdsToDelete = duplicateIds,
+            invalidOtpIdsToDelete = invalidOtpIds
         )
     }
 
@@ -211,6 +220,9 @@ object FinancialRecalculator {
         val allTxs = txDao.getAllTransactionsSync()
         val plan = reconcileTransactionsInRials(allTxs, rules, templates)
 
+        plan.invalidOtpIdsToDelete.forEach { otpId ->
+            txDao.deleteById(otpId)
+        }
         plan.duplicateIdsToDelete.forEach { dupId ->
             txDao.deleteById(dupId)
         }
@@ -264,24 +276,25 @@ object FinancialRecalculator {
             removedDuplicatesCount = plan.duplicateIdsToDelete.size,
             updatedCardsCount = cardsToUpdate.size + createdCardsCount,
             totalIncomeRials = totalIncome,
-            totalExpenseRials = totalExpense
+            totalExpenseRials = totalExpense,
+            removedOtpCount = plan.invalidOtpIdsToDelete.size
         )
     }
 
     private const val REPAIR_PREFS_NAME = "financial_repair_prefs"
-    private const val KEY_REFAH_DATE_AMOUNT_REPAIR_V1 = "bank_refah_date_amount_repair_v1"
+    private const val KEY_AUTO_REPAIR_V2 = "bank_refah_date_amount_otp_repair_v2"
 
     /**
      * Runs a one-time automatic repair after app upgrade to fix previously misparsed
-     * Bank Refah dates (e.g., 1409/05/10 -> 1405/09/05) and truncated card-prefixed amounts.
+     * Bank Refah dates, truncated card-prefixed amounts, and remove non-transaction OTP (رمز) SMS.
      */
     suspend fun runOneTimeAutoRepairIfNeeded(context: Context, db: AppDatabase): Boolean {
         val prefs = context.getSharedPreferences(REPAIR_PREFS_NAME, Context.MODE_PRIVATE)
-        if (prefs.getBoolean(KEY_REFAH_DATE_AMOUNT_REPAIR_V1, false)) {
+        if (prefs.getBoolean(KEY_AUTO_REPAIR_V2, false)) {
             return false
         }
         recalculateDatabaseInRials(db)
-        prefs.edit().putBoolean(KEY_REFAH_DATE_AMOUNT_REPAIR_V1, true).apply()
+        prefs.edit().putBoolean(KEY_AUTO_REPAIR_V2, true).apply()
         return true
     }
 }
