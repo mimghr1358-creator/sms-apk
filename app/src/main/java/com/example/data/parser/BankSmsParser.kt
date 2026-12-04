@@ -77,6 +77,24 @@ object BankSmsParser {
             )
         }
 
+        if (isNonTransactionNoticeSms(normalized)) {
+            val fallbackJalali = JalaliCalendar.fromTimestamp(fallbackTimestampMillis)
+            return ParsedSmsResult(
+                bankName = detectBankName(cleanedText, normalized, ""),
+                cardNumber = "----",
+                type = "WITHDRAWAL",
+                amountRials = 0L,
+                category = "سایر",
+                description = "",
+                shamsiDate = fallbackJalali.format(),
+                timeString = JalaliCalendar.formatTime(fallbackTimestampMillis),
+                timestamp = fallbackTimestampMillis,
+                rawSms = smsText,
+                isValid = false,
+                errorMessage = "این پیامک صرفاً اطلاع‌رسانی (سررسید قسط، تمدید بسته یا کسر آتی) است و در محاسبات لحاظ نمی‌شود"
+            )
+        }
+
         // 1. Detect structural fields first so template matching can match by bank structure too
         val detectedCard = detectCardNumber(normalized)
         val detectedBank = detectBankName(cleanedText, normalized, detectedCard)
@@ -238,6 +256,64 @@ object BankSmsParser {
             return true
         }
         return false
+    }
+
+    private val strictNonTransactionNoticeKeywords = listOf(
+        // Loan installment due reminders (current & future months)
+        "سررسید قسط", "سررسید تسهیلات", "سررسید اقساط", "سررسید چک",
+        "یادآوری قسط", "یادآور قسط", "تاریخ قسط", "مبلغ قسط",
+        "شماره تسهیلات", "قسط معوق", "اقساط معوق", "مهلت پرداخت",
+        // SMS subscription / abonman renewal & opt-out notices
+        "بسته پیامک", "بسته پیامکی", "آبونمان", "ابونمان",
+        "تمدید بسته", "اشتراک پیامک", "سرویس پیامک",
+        "به ازای هر حساب", "ازای هر حساب", "در صورت عدم تمایل",
+        "لغو اشتراک", "تمدید خودکار", "مراجعه فرمایید", "مراجعه نمایید",
+        // Future-tense / scheduled / warning deductions (not yet executed)
+        "کسر خواهد شد", "برداشت خواهد شد", "واریز خواهد شد", "تمدید خواهد شد",
+        "پرداخت خواهد شد", "مسدود خواهد شد",
+        "کسر می گردد", "کسر میگردد", "برداشت می گردد", "برداشت میگردد",
+        "کسر می شود", "کسر میشود", "برداشت می شود", "برداشت میشود",
+        "نسبت به پرداخت", "نسبت به تکمیل موجودی", "اقدام فرمایید", "اقدام نمایید"
+    )
+
+    private val conditionalNoticeKeywords = listOf(
+        "قسط تسهیلات", "تمدید اشتراک", "بسته اطلاع رسانی", "مشتری گرامی"
+    )
+
+    /**
+     * Returns true for informational, reminder, or future-scheduled bank notices that are NOT
+     * executed account transactions (e.g. loan installment due reminders "سررسید قسط تسهیلات",
+     * SMS abonman renewal notices "بسته پیامک‌های با آبونمان ... کسر خواهد شد", etc.).
+     */
+    fun isNonTransactionNoticeSms(smsText: String): Boolean {
+        if (smsText.isBlank()) return false
+        val normalized = NumberFormatUtils.toEnglishDigits(stripBidiControls(smsText).trim())
+            .replace("\u200C", " ") // ZWNJ -> space for resilient Persian phrase matching
+            .replace(Regex("\\s+"), " ")
+
+        if (strictNonTransactionNoticeKeywords.any { normalized.contains(it, ignoreCase = true) }) {
+            return true
+        }
+
+        val hasExecutedBalance = normalized.contains("مانده") || normalized.contains("موجودی")
+        val hasSignedAmount = normalized.contains(Regex("(?<![/\\d:])(?:\\d{1,3}(?:,\\d{3})+|\\d{4,})\\s*[+\\-](?!\\s*\\d)"))
+        if (!hasExecutedBalance && !hasSignedAmount) {
+            if (conditionalNoticeKeywords.any { normalized.contains(it, ignoreCase = true) }) {
+                return true
+            }
+            if (normalized.contains("تمدید") && (normalized.contains("پیامک") || normalized.contains("شعب") || normalized.contains("بانکداری"))) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /**
+     * Unified check for any non-transaction SMS (OTP/password OR informational/reminder/future notice)
+     * that must be excluded from imports, parsing, and financial recalculations.
+     */
+    fun isIgnoredNonTransactionSms(smsText: String): Boolean {
+        return isPasswordOrOtpSms(smsText) || isNonTransactionNoticeSms(smsText)
     }
 
     private fun stripBidiControls(input: String): String {

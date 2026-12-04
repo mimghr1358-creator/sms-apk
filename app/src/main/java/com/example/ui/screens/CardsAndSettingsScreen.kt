@@ -22,6 +22,7 @@ import com.example.data.model.BankCard
 import com.example.data.model.BankSmsTemplate
 import com.example.data.update.AppUpdateState
 import com.example.ui.MainViewModel
+import com.example.ui.components.AddCardDialog
 import com.example.ui.components.BankCardItem
 import com.example.ui.components.EditCardBalanceDialog
 import com.example.util.NumberFormatUtils
@@ -50,6 +51,7 @@ fun CardsAndSettingsScreen(
     var newKeywordText by remember { mutableStateOf("") }
     var showClearConfirmDialog by remember { mutableStateOf(false) }
     var editingCardForBalance by remember { mutableStateOf<BankCard?>(null) }
+    var editingCardForDetails by remember { mutableStateOf<BankCard?>(null) }
 
     LazyColumn(
         modifier = modifier
@@ -150,14 +152,90 @@ fun CardsAndSettingsScreen(
                                             color = MaterialTheme.colorScheme.error
                                         )
                                     }
-                                    Button(
-                                        onClick = { viewModel.openUpdateDownload(context, state.downloadUrl) },
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.fillMaxWidth().testTag("settings_download_update_button")
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Button(
+                                            onClick = { viewModel.downloadAndInstallUpdate(context, state) },
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier
+                                                .weight(1.4f)
+                                                .heightIn(min = 48.dp)
+                                                .testTag("settings_download_update_button")
+                                        ) {
+                                            Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("دانلود و نصب در برنامه", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                        OutlinedButton(
+                                            onClick = { viewModel.openUpdateDownload(context, state.downloadUrl) },
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.heightIn(min = 48.dp)
+                                        ) {
+                                            Text("مرورگر", fontSize = 12.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        is AppUpdateState.Downloading -> {
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "در حال دانلود نسخه ${NumberFormatUtils.toPersianDigits(state.latestVersionName)} از گیتهاب...",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                                    )
+                                    if (state.progressPercent >= 0) {
+                                        LinearProgressIndicator(
+                                            progress = { state.progressPercent / 100f },
+                                            modifier = Modifier.fillMaxWidth().height(8.dp)
+                                        )
+                                        val dlMb = String.format(java.util.Locale.US, "%.1f", state.downloadedBytes / (1024f * 1024f))
+                                        val totMb = if (state.totalBytes > 0) String.format(java.util.Locale.US, "%.1f", state.totalBytes / (1024f * 1024f)) else "..."
+                                        Text(
+                                            text = "${NumberFormatUtils.toPersianDigits(state.progressPercent.toString())}٪ (${NumberFormatUtils.toPersianDigits(dlMb)} / ${NumberFormatUtils.toPersianDigits(totMb)} مگابایت)",
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    } else {
+                                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                    }
+                                }
+                            }
+                        }
+                        is AppUpdateState.ReadyToInstall -> {
+                            Surface(
+                                color = MaterialTheme.colorScheme.tertiaryContainer,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "نسخه ${NumberFormatUtils.toPersianDigits(state.latestVersionName)} دانلود شد و آماده نصب است",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer
+                                    )
+                                    Button(
+                                        onClick = { viewModel.installReadyUpdate(context) },
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("settings_install_ready_update_button")
+                                    ) {
+                                        Icon(Icons.Default.InstallMobile, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Text("دانلود و بروزرسانی مستقیم", fontSize = 12.sp)
+                                        Text("نصب نسخه جدید", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                     }
                                 }
                             }
@@ -201,7 +279,7 @@ fun CardsAndSettingsScreen(
                         }
                         Button(
                             onClick = { viewModel.checkForGitHubUpdate(silent = false) },
-                            enabled = updateState !is AppUpdateState.Checking,
+                            enabled = updateState !is AppUpdateState.Checking && updateState !is AppUpdateState.Downloading,
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.weight(1.1f).testTag("check_github_update_button")
                         ) {
@@ -389,6 +467,9 @@ fun CardsAndSettingsScreen(
                             onClick = {
                                 viewModel.selectedBankFilter.value = null
                                 viewModel.selectedCardFilter.value = card.cardNumber
+                            },
+                            onEditCard = {
+                                editingCardForDetails = card
                             },
                             onEditBalance = {
                                 editingCardForBalance = card
@@ -772,6 +853,18 @@ fun CardsAndSettingsScreen(
             onSaveBalance = { newBalance ->
                 viewModel.updateCardBalance(cardToEdit.id, newBalance)
                 editingCardForBalance = null
+            }
+        )
+    }
+
+    // Edit Bank Name & Card Details Dialog
+    editingCardForDetails?.let { cardToEdit ->
+        AddCardDialog(
+            initialCard = cardToEdit,
+            onDismiss = { editingCardForDetails = null },
+            onSave = { updatedCard ->
+                viewModel.saveCard(updatedCard)
+                editingCardForDetails = null
             }
         )
     }

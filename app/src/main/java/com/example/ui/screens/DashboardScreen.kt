@@ -29,6 +29,7 @@ import com.example.data.model.DateRangeFilter
 import com.example.data.model.Transaction
 import com.example.data.update.AppUpdateState
 import com.example.ui.MainViewModel
+import com.example.ui.components.AddCardDialog
 import com.example.ui.components.BankCardItem
 import com.example.ui.components.DashboardTodayChartsSection
 import com.example.ui.components.EditCardBalanceDialog
@@ -58,10 +59,13 @@ fun DashboardScreen(
     val isAutoSmsEnabled by viewModel.isAutoSmsEnabled.collectAsState()
     val isSyncingSms by viewModel.isSyncingSms.collectAsState()
     val isRecalculating by viewModel.isRecalculatingFinancials.collectAsState()
-    val totalIncome by viewModel.totalIncome.collectAsState()
-    val totalExpense by viewModel.totalExpense.collectAsState()
+    val selectedSummaryMonth by viewModel.selectedSummaryMonth.collectAsState()
+    val availableSummaryMonths by viewModel.availableSummaryMonths.collectAsState()
+    val summaryMonthIncome by viewModel.summaryMonthIncome.collectAsState()
+    val summaryMonthExpense by viewModel.summaryMonthExpense.collectAsState()
 
     var editingCardForBalance by remember { mutableStateOf<BankCard?>(null) }
+    var editingCardForDetails by remember { mutableStateOf<BankCard?>(null) }
 
     LazyColumn(
         modifier = modifier
@@ -70,9 +74,14 @@ fun DashboardScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // -1. GitHub App Update Banner (when a newer release is published)
-        val availableUpdate = updateState as? AppUpdateState.UpdateAvailable
-        if (availableUpdate != null && !isUpdateBannerDismissed) {
+        // -1. In-App GitHub Updater Banner (UpdateAvailable / Downloading / ReadyToInstall)
+        val shouldShowUpdateBanner = when (updateState) {
+            is AppUpdateState.UpdateAvailable -> !isUpdateBannerDismissed
+            is AppUpdateState.Downloading -> true
+            is AppUpdateState.ReadyToInstall -> true
+            else -> false
+        }
+        if (shouldShowUpdateBanner) {
             item {
                 Card(
                     shape = RoundedCornerShape(18.dp),
@@ -86,57 +95,118 @@ fun DashboardScreen(
                         modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.SystemUpdate,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onTertiaryContainer
-                                )
-                                Column {
-                                    Text(
-                                        text = "نسخه جدید ${NumberFormatUtils.toPersianDigits(availableUpdate.latestVersionName)} آماده بروزرسانی است",
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = MaterialTheme.colorScheme.onTertiaryContainer
-                                    )
-                                    Text(
-                                        text = when (availableUpdate.isSignatureCompatible) {
-                                            true -> "امضای دیجیتال منطبق است — بروزرسانی مستقیم بدون حذف برنامه و بدون پاک شدن داده‌ها"
-                                            false -> "امضای نسخه فعلی (کلید موقت قدیمی) با کلید ثابت جدید متفاوت است؛ فقط این یک بار نسخه قبلی را حذف و نسخه جدید را نصب کنید تا از این پس همه بروزرسانی‌ها مستقیم انجام شوند."
-                                            null -> "بروزرسانی مستقیم از گیتهاب بدون نیاز به حذف برنامه و بدون پاک شدن داده‌ها"
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f)
-                                    )
+                        when (val uState = updateState) {
+                            is AppUpdateState.UpdateAvailable -> {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.SystemUpdate,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onTertiaryContainer
+                                        )
+                                        Column {
+                                            Text(
+                                                text = "نسخه جدید ${NumberFormatUtils.toPersianDigits(uState.latestVersionName)} آماده بروزرسانی است",
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                                            )
+                                            Text(
+                                                text = when (uState.isSignatureCompatible) {
+                                                    true -> "امضای دیجیتال منطبق است — دانلود و نصب مستقیم در برنامه بدون پاک شدن داده‌ها"
+                                                    false -> "امضای نسخه فعلی با کلید جدید متفاوت است؛ در صورت خطای نصب، یک بار نسخه قبلی را حذف و نسخه جدید را نصب کنید."
+                                                    null -> "اتصال مستقیم به گیتهاب و بروزرسانی خودکار از درون برنامه"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f)
+                                            )
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = { viewModel.dismissUpdateBanner() },
+                                        modifier = Modifier.testTag("dismiss_update_banner_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Close,
+                                            contentDescription = "بستن اعلان",
+                                            tint = MaterialTheme.colorScheme.onTertiaryContainer
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Button(
+                                        onClick = { viewModel.downloadAndInstallUpdate(context, uState) },
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .weight(1.4f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("download_github_update_button")
+                                    ) {
+                                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("دانلود و بروزرسانی در برنامه", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    OutlinedButton(
+                                        onClick = { viewModel.openUpdateDownload(context, uState.downloadUrl) },
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Text("مرورگر", fontSize = 12.sp)
+                                    }
                                 }
                             }
-                            IconButton(
-                                onClick = { viewModel.dismissUpdateBanner() },
-                                modifier = Modifier.testTag("dismiss_update_banner_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = "بستن اعلان",
-                                    tint = MaterialTheme.colorScheme.onTertiaryContainer
+                            is AppUpdateState.Downloading -> {
+                                Text(
+                                    text = "در حال دانلود نسخه ${NumberFormatUtils.toPersianDigits(uState.latestVersionName)} از گیتهاب...",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer
                                 )
+                                if (uState.progressPercent >= 0) {
+                                    LinearProgressIndicator(
+                                        progress = { uState.progressPercent / 100f },
+                                        modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp))
+                                    )
+                                    val dlMb = String.format(java.util.Locale.US, "%.1f", uState.downloadedBytes / (1024f * 1024f))
+                                    val totMb = if (uState.totalBytes > 0) String.format(java.util.Locale.US, "%.1f", uState.totalBytes / (1024f * 1024f)) else "..."
+                                    Text(
+                                        text = "${NumberFormatUtils.toPersianDigits(uState.progressPercent.toString())}٪ (${NumberFormatUtils.toPersianDigits(dlMb)} / ${NumberFormatUtils.toPersianDigits(totMb)} مگابایت)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer
+                                    )
+                                } else {
+                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                }
                             }
-                        }
-                        Button(
-                            onClick = { viewModel.openUpdateDownload(context, availableUpdate.downloadUrl) },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth().testTag("download_github_update_button")
-                        ) {
-                            Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("دانلود و بروزرسانی مستقیم از گیتهاب", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            is AppUpdateState.ReadyToInstall -> {
+                                Text(
+                                    text = "نسخه ${NumberFormatUtils.toPersianDigits(uState.latestVersionName)} دانلود شد و آماده نصب است",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                                Button(
+                                    onClick = { viewModel.installReadyUpdate(context) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("install_ready_update_button")
+                                ) {
+                                    Icon(Icons.Default.InstallMobile, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("نصب نسخه جدید", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            else -> Unit
                         }
                     }
                 }
@@ -335,80 +405,166 @@ fun DashboardScreen(
                             )
                         }
 
-                        Spacer(modifier = Modifier.height(18.dp))
+                        Spacer(modifier = Modifier.height(14.dp))
 
-                        // Income & Expense Sub-Row
-                        Row(
+                        // Month Selector for Deposit/Withdrawal Basis (Defaults to Current Shamsi Month)
+                        val selectedMonthLabel = when (val m = selectedSummaryMonth) {
+                            null -> "کل ماه‌ها"
+                            viewModel.currentShamsiMonth -> "${m.displayTitle} (ماه جاری)"
+                            else -> m.displayTitle
+                        }
+                        Text(
+                            text = "مبنای درآمد و هزینه: $selectedMonthLabel",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = Color.White.copy(alpha = 0.85f),
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(Color.White.copy(alpha = 0.12f))
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                                .testTag("hero_month_selector_row")
                         ) {
-                            // Income
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Box(
+                            items(availableSummaryMonths, key = { it.key }) { ym ->
+                                val isSelected = selectedSummaryMonth == ym
+                                val isCurrent = ym == viewModel.currentShamsiMonth
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isSelected) Color.White else Color.White.copy(alpha = 0.16f),
                                     modifier = Modifier
-                                        .size(28.dp)
-                                        .clip(CircleShape)
-                                        .background(ColorIncome.copy(alpha = 0.3f)),
-                                    contentAlignment = Alignment.Center
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { viewModel.selectSummaryMonth(ym) }
+                                        .testTag("hero_month_chip_${ym.key}")
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.ArrowDownward,
-                                        contentDescription = null,
-                                        tint = ColorIncomeLight,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                                Column {
                                     Text(
-                                        text = "کل واریز (درآمد)",
-                                        style = MaterialTheme.typography.labelSmall.copy(color = Color.White.copy(alpha = 0.7f), fontSize = 10.sp)
-                                    )
-                                    Text(
-                                        text = "${NumberFormatUtils.formatWithCommas(totalIncome)} ریال",
-                                        style = MaterialTheme.typography.bodySmall.copy(
-                                            color = Color.White,
-                                            fontWeight = FontWeight.Bold
-                                        )
+                                        text = if (isCurrent) "ماه جاری (${ym.monthName})" else ym.displayTitle,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            color = if (isSelected) PrimaryDark else Color.White,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                        ),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                     )
                                 }
                             }
-
-                            VerticalDivider(modifier = Modifier.height(28.dp), color = Color.White.copy(alpha = 0.2f))
-
-                            // Expense
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Box(
+                            item(key = "all_months_chip") {
+                                val isSelected = selectedSummaryMonth == null
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isSelected) Color.White else Color.White.copy(alpha = 0.16f),
                                     modifier = Modifier
-                                        .size(28.dp)
-                                        .clip(CircleShape)
-                                        .background(ColorExpense.copy(alpha = 0.3f)),
-                                    contentAlignment = Alignment.Center
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { viewModel.selectSummaryMonth(null) }
+                                        .testTag("hero_month_chip_all")
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.ArrowUpward,
-                                        contentDescription = null,
-                                        tint = ColorExpenseLight,
-                                        modifier = Modifier.size(16.dp)
+                                    Text(
+                                        text = "همه ماه‌ها",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            color = if (isSelected) PrimaryDark else Color.White,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                        ),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                     )
                                 }
-                                Column(horizontalAlignment = Alignment.End) {
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        // Monthly Income & Expense Separated Sub-Cards
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            // Monthly Income
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color.White.copy(alpha = 0.14f))
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .clip(CircleShape)
+                                            .background(ColorIncome.copy(alpha = 0.35f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.ArrowDownward,
+                                            contentDescription = null,
+                                            tint = ColorIncomeLight,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
                                     Text(
-                                        text = "کل برداشت (هزینه)",
-                                        style = MaterialTheme.typography.labelSmall.copy(color = Color.White.copy(alpha = 0.7f), fontSize = 10.sp)
-                                    )
-                                    Text(
-                                        text = "${NumberFormatUtils.formatWithCommas(totalExpense)} ریال",
-                                        style = MaterialTheme.typography.bodySmall.copy(
-                                            color = Color.White,
-                                            fontWeight = FontWeight.Bold
+                                        text = "کل واریز (درآمد)",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            color = Color.White.copy(alpha = 0.8f),
+                                            fontSize = 10.sp
                                         )
                                     )
                                 }
+                                Text(
+                                    text = "${NumberFormatUtils.formatWithCommas(summaryMonthIncome)} ریال",
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    modifier = Modifier.testTag("hero_monthly_income_value")
+                                )
+                            }
+
+                            // Monthly Expense
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color.White.copy(alpha = 0.14f))
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .clip(CircleShape)
+                                            .background(ColorExpense.copy(alpha = 0.35f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.ArrowUpward,
+                                            contentDescription = null,
+                                            tint = ColorExpenseLight,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = "کل برداشت (هزینه)",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            color = Color.White.copy(alpha = 0.8f),
+                                            fontSize = 10.sp
+                                        )
+                                    )
+                                }
+                                Text(
+                                    text = "${NumberFormatUtils.formatWithCommas(summaryMonthExpense)} ریال",
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    modifier = Modifier.testTag("hero_monthly_expense_value")
+                                )
                             }
                         }
 
@@ -631,6 +787,9 @@ fun DashboardScreen(
                                 viewModel.selectedCardFilter.value = card.cardNumber
                                 onNavigateToTab(1) // Tab 1 = Transactions
                             },
+                            onEditCard = {
+                                editingCardForDetails = card
+                            },
                             onEditBalance = {
                                 editingCardForBalance = card
                             },
@@ -718,6 +877,18 @@ fun DashboardScreen(
             onSaveBalance = { newBalance ->
                 viewModel.updateCardBalance(cardToEdit.id, newBalance)
                 editingCardForBalance = null
+            }
+        )
+    }
+
+    // Edit Bank Name & Card Details Dialog
+    editingCardForDetails?.let { cardToEdit ->
+        AddCardDialog(
+            initialCard = cardToEdit,
+            onDismiss = { editingCardForDetails = null },
+            onSave = { updatedCard ->
+                viewModel.saveCard(updatedCard)
+                editingCardForDetails = null
             }
         )
     }

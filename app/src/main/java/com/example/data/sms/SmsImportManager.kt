@@ -59,7 +59,7 @@ object SmsImportManager {
         senderAddress: String?,
         parsed: ParsedSmsResult
     ): Boolean {
-        if (BankSmsParser.isPasswordOrOtpSms(rawSms)) return false
+        if (BankSmsParser.isIgnoredNonTransactionSms(rawSms)) return false
         if (!parsed.isValid || parsed.amountRials <= 0L) return false
 
         val normalized = NumberFormatUtils.toEnglishDigits(rawSms)
@@ -282,23 +282,31 @@ object SmsImportManager {
             (latestForCard == null || txTimestamp >= latestForCard.timestamp)
 
         if (existing != null) {
-            cardDao.update(
-                existing.copy(
-                    bankName = if (bankName != "نامشخص") bankName else existing.bankName,
-                    cardNumber = cleanCard,
-                    currentBalance = if (shouldUpdateBalance) balanceRials!! else existing.currentBalance
+            val targetBalance = if (shouldUpdateBalance) balanceRials!! else existing.currentBalance
+            if (targetBalance <= 0L) {
+                cardDao.delete(existing)
+            } else {
+                cardDao.update(
+                    existing.copy(
+                        bankName = if (bankName != "نامشخص") bankName else existing.bankName,
+                        cardNumber = cleanCard,
+                        currentBalance = targetBalance
+                    )
                 )
-            )
+            }
         } else {
-            cardDao.insert(
-                BankCard(
-                    bankName = bankName,
-                    cardNumber = cleanCard,
-                    cardTitle = "حساب $bankName",
-                    colorHex = colorHexForBank(bankName),
-                    currentBalance = balanceRials ?: 0L
+            val initialBalance = balanceRials ?: 0L
+            if (initialBalance > 0L) {
+                cardDao.insert(
+                    BankCard(
+                        bankName = bankName,
+                        cardNumber = cleanCard,
+                        cardTitle = "حساب $bankName",
+                        colorHex = colorHexForBank(bankName),
+                        currentBalance = initialBalance
+                    )
                 )
-            )
+            }
         }
     }
 

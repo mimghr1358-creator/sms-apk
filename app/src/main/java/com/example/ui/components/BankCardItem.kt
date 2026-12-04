@@ -25,6 +25,7 @@ import com.example.util.NumberFormatUtils
 fun BankCardItem(
     card: BankCard,
     onClick: () -> Unit = {},
+    onEditCard: (() -> Unit)? = null,
     onEditBalance: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -71,14 +72,41 @@ fun BankCardItem(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
-                        Text(
-                            text = card.bankName,
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .then(
+                                if (onEditCard != null) {
+                                    Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { onEditCard() }
+                                        .padding(vertical = 2.dp, horizontal = 2.dp)
+                                        .testTag("edit_bank_name_${card.id}")
+                                } else {
+                                    Modifier
+                                }
                             )
-                        )
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = card.bankName,
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                            )
+                            if (onEditCard != null) {
+                                Icon(
+                                    imageVector = Icons.Default.Edit,
+                                    contentDescription = "ویرایش نام بانک",
+                                    tint = Color.White.copy(alpha = 0.78f),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
                         Text(
                             text = card.cardTitle,
                             style = MaterialTheme.typography.bodySmall.copy(
@@ -88,21 +116,35 @@ fun BankCardItem(
                     }
 
                     Box {
-                        if (onDelete != null || onEditBalance != null) {
+                        if (onDelete != null || onEditBalance != null || onEditCard != null) {
                             IconButton(
                                 onClick = { showMenu = true },
-                                modifier = Modifier.size(28.dp)
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .testTag("card_menu_button_${card.id}")
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.MoreVert,
                                     contentDescription = "گزینه‌های کارت",
-                                    tint = Color.White.copy(alpha = 0.8f)
+                                    tint = Color.White.copy(alpha = 0.85f)
                                 )
                             }
                             DropdownMenu(
                                 expanded = showMenu,
                                 onDismissRequest = { showMenu = false }
                             ) {
+                                if (onEditCard != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("ویرایش نام بانک و مشخصات") },
+                                        leadingIcon = {
+                                            Icon(Icons.Default.AccountBalance, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        },
+                                        onClick = {
+                                            showMenu = false
+                                            onEditCard()
+                                        }
+                                    )
+                                }
                                 if (onEditBalance != null) {
                                     DropdownMenuItem(
                                         text = { Text("ویرایش مانده حساب") },

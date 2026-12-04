@@ -56,7 +56,7 @@ object FinancialRecalculator {
         val seenCompositeKeys = HashSet<String>()
 
         for (tx in ordered) {
-            if (tx.rawSms.isNotBlank() && BankSmsParser.isPasswordOrOtpSms(tx.rawSms)) {
+            if (tx.rawSms.isNotBlank() && BankSmsParser.isIgnoredNonTransactionSms(tx.rawSms)) {
                 invalidOtpIds.add(tx.id)
                 continue
             }
@@ -233,7 +233,7 @@ object FinancialRecalculator {
         val allCards = cardDao.getAllCardsSync().toMutableList()
         val existingCardNumbers = allCards.map { NumberFormatUtils.toEnglishDigits(it.cardNumber).trim() }.toMutableSet()
 
-        // Ensure every distinct bank account found in transactions (e.g. Bank Refah 70832304 & 391778596) has a card entry
+        // Ensure every distinct bank account with positive balance (> 0) has a card entry; never add zero-balance accounts
         var createdCardsCount = 0
         plan.keptTransactions
             .filter { tx ->
@@ -244,23 +244,36 @@ object FinancialRecalculator {
             .forEach { (cleanCard, txsForCard) ->
                 if (cleanCard !in existingCardNumbers) {
                     val latestTx = txsForCard.maxByOrNull { it.timestamp } ?: txsForCard.last()
-                    val newCard = BankCard(
-                        bankName = latestTx.bankName.trim().ifBlank { "نامشخص" },
-                        cardNumber = cleanCard,
-                        cardTitle = "حساب ${latestTx.bankName.trim().ifBlank { "بانکی" }}",
-                        colorHex = SmsImportManager.colorHexForBank(latestTx.bankName),
-                        currentBalance = (txsForCard.filter { it.balance != null }.maxByOrNull { it.timestamp }?.balance ?: 0L).coerceAtLeast(0L)
-                    )
-                    cardDao.insert(newCard)
-                    allCards.add(newCard)
-                    existingCardNumbers.add(cleanCard)
-                    createdCardsCount++
+                    val latestBalance = (txsForCard.filter { it.balance != null }.maxByOrNull { it.timestamp }?.balance ?: 0L).coerceAtLeast(0L)
+                    if (latestBalance > 0L) {
+                        val newCard = BankCard(
+                            bankName = latestTx.bankName.trim().ifBlank { "نامشخص" },
+                            cardNumber = cleanCard,
+                            cardTitle = "حساب ${latestTx.bankName.trim().ifBlank { "بانکی" }}",
+                            colorHex = SmsImportManager.colorHexForBank(latestTx.bankName),
+                            currentBalance = latestBalance
+                        )
+                        cardDao.insert(newCard)
+                        allCards.add(newCard)
+                        existingCardNumbers.add(cleanCard)
+                        createdCardsCount++
+                    }
                 }
             }
 
         val cardsToUpdate = syncCardsFromTransactions(allCards, plan.keptTransactions)
         cardsToUpdate.forEach { updatedCard ->
-            cardDao.update(updatedCard)
+            if (updatedCard.currentBalance <= 0L) {
+                cardDao.delete(updatedCard)
+            } else {
+                cardDao.update(updatedCard)
+            }
+        }
+
+        // Remove any existing cards/accounts whose balance is zero or less
+        val remainingCards = cardDao.getAllCardsSync()
+        remainingCards.filter { it.currentBalance <= 0L }.forEach { zeroCard ->
+            cardDao.delete(zeroCard)
         }
 
         val totalIncome = plan.keptTransactions
@@ -282,19 +295,20 @@ object FinancialRecalculator {
     }
 
     private const val REPAIR_PREFS_NAME = "financial_repair_prefs"
-    private const val KEY_AUTO_REPAIR_V2 = "bank_refah_date_amount_otp_repair_v2"
+    private const val KEY_AUTO_REPAIR_V3 = "bank_refah_date_amount_otp_notice_zero_card_repair_v3"
 
     /**
      * Runs a one-time automatic repair after app upgrade to fix previously misparsed
-     * Bank Refah dates, truncated card-prefixed amounts, and remove non-transaction OTP (رمز) SMS.
+     * Bank Refah dates, truncated card-prefixed amounts, remove non-transaction OTP/notice SMS,
+     * and purge zero-balance bank cards/accounts.
      */
     suspend fun runOneTimeAutoRepairIfNeeded(context: Context, db: AppDatabase): Boolean {
         val prefs = context.getSharedPreferences(REPAIR_PREFS_NAME, Context.MODE_PRIVATE)
-        if (prefs.getBoolean(KEY_AUTO_REPAIR_V2, false)) {
+        if (prefs.getBoolean(KEY_AUTO_REPAIR_V3, false)) {
             return false
         }
         recalculateDatabaseInRials(db)
-        prefs.edit().putBoolean(KEY_AUTO_REPAIR_V2, true).apply()
+        prefs.edit().putBoolean(KEY_AUTO_REPAIR_V3, true).apply()
         return true
     }
 }

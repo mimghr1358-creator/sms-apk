@@ -991,7 +991,128 @@ class ExampleUnitTest {
         assertEquals(1, plan.keptTransactions.size)
         assertEquals(101L, plan.keptTransactions.first().id)
     }
+
+    @Test
+    fun testLoanInstallmentDueAndSmsSubscriptionNoticesAreRejectedAndPurged() {
+        val refahLoanReminder = """
+            *بانک رفاه* :بابت سررسید قسط تسهیلات
+            آقا/خانم مهدي محقق راد
+             در شعبه: ۸۰۰
+            شماره تسهیلات: ۸۰۰۷۴۶۰۱۶۰۸۹۱۱۲
+            تاریخ قسط: ۱۴۰۵/۰۹/۱۴
+            مبلغ قسط: ۳۹,۰۰۹,۰۰۰ ریال
+        """.trimIndent()
+
+        val refahFutureMonthLoanReminder = """
+            *بانک رفاه* :بابت سررسید قسط تسهیلات
+            آقا/خانم مهدي محقق راد
+             در شعبه: ۸۰۰
+            شماره تسهیلات: ۸۰۰۷۴۶۰۱۶۰۸۹۱۱۲
+            تاریخ قسط: ۱۴۰۵/۱۰/۱۴
+            مبلغ قسط: ۳۹,۰۰۹,۰۰۰ ریال
+        """.trimIndent()
+
+        val mellatSubscriptionNotice = """
+            بانک ملت
+            مشتری گرامی بسته پیامک‌های با آبونمان شما در تاریخ 1405/09/14 تمدید و مبلغ 300,000 ریال به ازای هر حساب، کسر خواهد شد. در صورت عدم تمایل به یکی از شعب/بانکداری اینترنتی مراجعه فرمایید.
+        """.trimIndent()
+
+        val mellatFutureMonthNotice = """
+            بانک ملت
+            مشتری گرامی بسته پیامک‌های با آبونمان شما در تاریخ 1406/02/14 تمدید و مبلغ 350,000 ریال به ازای هر حساب، کسر خواهد شد. در صورت عدم تمایل به یکی از شعب/بانکداری اینترنتی مراجعه فرمایید.
+        """.trimIndent()
+
+        listOf(
+            refahLoanReminder,
+            refahFutureMonthLoanReminder,
+            mellatSubscriptionNotice,
+            mellatFutureMonthNotice
+        ).forEach { noticeSms ->
+            assertTrue(BankSmsParser.isNonTransactionNoticeSms(noticeSms))
+            assertTrue(BankSmsParser.isIgnoredNonTransactionSms(noticeSms))
+            val parsed = BankSmsParser.parse(noticeSms)
+            assertFalse(parsed.isValid)
+            assertEquals(0L, parsed.amountRials)
+            assertFalse(
+                com.example.data.sms.SmsImportManager.isBankTransactionSms(
+                    noticeSms,
+                    "BANK",
+                    parsed
+                )
+            )
+        }
+
+        // Verify previously imported notice transactions are purged automatically by FinancialRecalculator
+        val existingWithNotices = listOf(
+            Transaction(
+                id = 201L,
+                bankName = "بانک رفاه",
+                cardNumber = "کارت اصلی",
+                type = "WITHDRAWAL",
+                amount = 39_009_000L,
+                balance = null,
+                category = "هزینه",
+                description = "سررسید قسط تسهیلات",
+                timestamp = 1700000010000L,
+                shamsiDate = "1405/09/14",
+                timeString = "09:00",
+                rawSms = refahLoanReminder
+            ),
+            Transaction(
+                id = 202L,
+                bankName = "بانک ملت",
+                cardNumber = "کارت اصلی",
+                type = "WITHDRAWAL",
+                amount = 300_000L,
+                balance = null,
+                category = "خرید",
+                description = "خرید - ازای هر حساب، کسر خواهد شد. در",
+                timestamp = 1700000011000L,
+                shamsiDate = "1405/09/14",
+                timeString = "10:00",
+                rawSms = mellatSubscriptionNotice
+            ),
+            Transaction(
+                id = 203L,
+                bankName = "بانک رفاه",
+                cardNumber = "70832304",
+                type = "DEPOSIT",
+                amount = 2_935_000L,
+                balance = 417_455_899L,
+                category = "درآمد",
+                description = "واریز پایا - بانک رفاه",
+                timestamp = 1700000012000L,
+                shamsiDate = "1405/09/05",
+                timeString = "10:04",
+                rawSms = "بانک رفاه\nحساب70832304\nپایا2,935,000+\nمانده417,455,899\n09/05-10:04"
+            )
+        )
+
+        val plan = com.example.data.db.FinancialRecalculator.reconcileTransactionsInRials(existingWithNotices)
+        assertEquals(listOf(201L, 202L), plan.invalidOtpIdsToDelete)
+        assertEquals(1, plan.keptTransactions.size)
+        assertEquals(203L, plan.keptTransactions.first().id)
+    }
+
+    @Test
+    fun testShamsiYearMonthMatchingAndDefaultGitHubRepo() {
+        val azar1405 = JalaliCalendar.ShamsiYearMonth(1405, 9)
+        assertEquals("1405/09", azar1405.key)
+        assertEquals("آذر ۱۴۰۵", azar1405.displayTitle)
+        assertTrue(azar1405.matches("1405/09/05", 0L))
+        assertTrue(azar1405.matches("۱۴۰۵/۹/۱۴", 0L))
+        assertFalse(azar1405.matches("1405/08/24", 0L))
+
+        val extracted = JalaliCalendar.extractYearMonth("1405/09/04", 0L)
+        assertEquals(azar1405, extracted)
+
+        assertEquals(
+            "mimghr1358-creator/sms-apk",
+            com.example.data.update.GitHubUpdateManager.DEFAULT_GITHUB_REPO
+        )
+    }
 }
+
 
 
 

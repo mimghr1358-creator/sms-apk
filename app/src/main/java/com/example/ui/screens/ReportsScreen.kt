@@ -21,8 +21,7 @@ import com.example.data.model.DateRangeFilter
 import com.example.ui.MainViewModel
 import com.example.ui.components.CategoryDonutChart
 import com.example.ui.components.IncomeExpenseBarChart
-import com.example.ui.components.TodayHourlyBarChart
-import com.example.ui.components.TodayIncomeExpenseComparisonChart
+import com.example.ui.components.PeriodLargeNumbersSummaryCard
 import com.example.util.JalaliCalendar
 import com.example.util.NumberFormatUtils
 
@@ -41,7 +40,6 @@ fun ReportsScreen(
     val expense by viewModel.reportExpense.collectAsState()
     val categories by viewModel.reportCategorySummaries.collectAsState()
     val bankSummaries by viewModel.reportBankSummaries.collectAsState()
-    val hourlyBuckets by viewModel.reportHourlyBuckets.collectAsState()
     val transactions by viewModel.reportTransactions.collectAsState()
     val isRecalculating by viewModel.isRecalculatingFinancials.collectAsState()
 
@@ -190,30 +188,24 @@ fun ReportsScreen(
                 }
             }
 
-            // Chart 1: Vertical Column Comparison Chart (Income vs Expense)
-            TodayIncomeExpenseComparisonChart(
+            // Large Bold Numbers Summary (No comparison/hourly column charts for Today)
+            PeriodLargeNumbersSummaryCard(
                 income = income,
                 expense = expense,
+                transactionCount = transactions.size,
                 title = if (selectedDateFilter == DateRangeFilter.TODAY) {
-                    "نمودار مقایسه درآمد و هزینه امروز"
+                    "آمار درآمد و هزینه امروز"
                 } else {
-                    "نمودار مقایسه درآمد و هزینه (${selectedDateFilter.title})"
+                    "آمار درآمد و هزینه (${selectedDateFilter.title})"
                 },
                 subtitle = if (selectedDateFilter == DateRangeFilter.TODAY) {
-                    "$todayDisplay — ${NumberFormatUtils.toPersianDigits(transactions.size.toString())} تراکنش"
+                    "$todayDisplay (${NumberFormatUtils.toPersianDigits(todayShamsi)})"
                 } else {
-                    "${NumberFormatUtils.toPersianDigits(transactions.size.toString())} تراکنش در بازه انتخابی"
+                    "بازه انتخابی: ${selectedDateFilter.title}"
                 }
             )
 
-            // Chart 2: Hourly Breakdown Chart for Today
-            if (selectedDateFilter == DateRangeFilter.TODAY) {
-                TodayHourlyBarChart(
-                    buckets = hourlyBuckets,
-                    title = "نمودار تفکیک ساعتی درآمد و هزینه امروز"
-                )
-            } else {
-                // Horizontal ratio summary bar for multi-day ranges
+            if (selectedDateFilter != DateRangeFilter.TODAY) {
                 IncomeExpenseBarChart(
                     income = income,
                     expense = expense

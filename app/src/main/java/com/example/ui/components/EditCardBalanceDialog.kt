@@ -127,7 +127,6 @@ fun EditCardBalanceDialog(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     listOf(
-                        "صفر" to 0L,
                         "+۱ میلیون" to 1_000_000L,
                         "+۱۰ میلیون" to 10_000_000L,
                         "+۵۰ میلیون" to 50_000_000L,
@@ -136,13 +135,21 @@ fun EditCardBalanceDialog(
                         SuggestionChip(
                             onClick = {
                                 val current = NumberFormatUtils.extractCleanNumber(balanceText) ?: 0L
-                                val newAmount = if (addAmount == 0L) 0L else current + addAmount
-                                balanceText = newAmount.toString()
+                                balanceText = (current + addAmount).toString()
                             },
                             label = { Text(label, fontSize = 11.sp) },
                             shape = RoundedCornerShape(8.dp)
                         )
                     }
+                }
+
+                val parsedNum = NumberFormatUtils.extractCleanNumber(balanceText) ?: 0L
+                if (parsedNum <= 0L) {
+                    Text(
+                        text = "توجه: کارت‌ها و حساب‌های با موجودی صفر نگهداری نمی‌شوند (موجودی باید بیشتر از صفر باشد).",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(4.dp))
@@ -165,6 +172,7 @@ fun EditCardBalanceDialog(
                             val cleanAmount = NumberFormatUtils.extractCleanNumber(balanceText) ?: 0L
                             onSaveBalance(cleanAmount)
                         },
+                        enabled = parsedNum > 0L,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .weight(1.5f)

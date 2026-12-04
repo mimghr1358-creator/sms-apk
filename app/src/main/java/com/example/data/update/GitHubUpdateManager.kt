@@ -5,6 +5,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
+import androidx.core.content.FileProvider
 import com.example.BuildConfig
 import com.squareup.moshi.Json
 import com.squareup.moshi.JsonClass
@@ -14,6 +16,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.File
+import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
@@ -35,6 +39,20 @@ sealed class AppUpdateState {
         val releaseNotes: String,
         val remoteSigningSha256: String? = null,
         val isSignatureCompatible: Boolean? = null
+    ) : AppUpdateState()
+
+    data class Downloading(
+        val latestVersionName: String,
+        val progressPercent: Int,
+        val downloadedBytes: Long,
+        val totalBytes: Long
+    ) : AppUpdateState()
+
+    data class ReadyToInstall(
+        val latestVersionName: String,
+        val apkFilePath: String,
+        val downloadUrl: String,
+        val releaseUrl: String
     ) : AppUpdateState()
 
     data class Error(val message: String) : AppUpdateState()
@@ -63,11 +81,21 @@ object GitHubUpdateManager {
 
     private const val PREFS_NAME = "github_update_prefs"
     private const val KEY_GITHUB_REPO = "github_repo_slug"
+    const val DEFAULT_GITHUB_REPO = "mimghr1358-creator/sms-apk"
 
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private val downloadClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
             .build()
     }
 
@@ -81,7 +109,8 @@ object GitHubUpdateManager {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val saved = prefs.getString(KEY_GITHUB_REPO, null)?.trim().orEmpty()
         if (saved.isNotBlank()) return saved
-        return normalizeRepoSlug(BuildConfig.GITHUB_REPO)
+        val buildRepo = normalizeRepoSlug(BuildConfig.GITHUB_REPO)
+        return buildRepo.ifBlank { DEFAULT_GITHUB_REPO }
     }
 
     fun saveConfiguredRepo(context: Context, rawInput: String): String {
@@ -340,6 +369,125 @@ object GitHubUpdateManager {
             context.startActivity(intent)
             true
         } catch (e: Exception) {
+            false
+        }
+    }
+
+    fun canInstallPackages(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            context.packageManager.canRequestPackageInstalls()
+        } else {
+            true
+        }
+    }
+
+    fun openUnknownSourcesSettings(context: Context): Boolean {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val intent = Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${context.packageName}")
+                ).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+                true
+            } else {
+                true
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    suspend fun downloadApkToCache(
+        context: Context,
+        downloadUrl: String,
+        versionName: String,
+        onProgress: (percent: Int, downloadedBytes: Long, totalBytes: Long) -> Unit
+    ): Result<File> = withContext(Dispatchers.IO) {
+        try {
+            val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
+            // Clean previous cached APKs so cache stays small
+            updatesDir.listFiles()?.forEach { oldFile ->
+                if (oldFile.name.endsWith(".apk", ignoreCase = true)) {
+                    oldFile.delete()
+                }
+            }
+
+            val safeVersion = versionName.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "latest" }
+            val targetFile = File(updatesDir, "app-update-$safeVersion.apk")
+
+            val request = Request.Builder()
+                .url(downloadUrl)
+                .header("Accept", "application/octet-stream")
+                .header("User-Agent", "BankSmsManager-Android/${BuildConfig.VERSION_NAME}")
+                .build()
+
+            downloadClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    return@withContext Result.failure(
+                        IllegalStateException("خطا در دانلود فایل از گیتهاب (کد ${response.code})")
+                    )
+                }
+                val body = response.body
+                    ?: return@withContext Result.failure(IllegalStateException("فایل بروزرسانی از گیتهاب خالی بود"))
+                val totalBytes = body.contentLength()
+                var downloadedBytes = 0L
+                var lastReportedPercent = -1
+
+                body.byteStream().use { input ->
+                    FileOutputStream(targetFile).use { output ->
+                        val buffer = ByteArray(16 * 1024)
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read == -1) break
+                            output.write(buffer, 0, read)
+                            downloadedBytes += read
+                            val percent = if (totalBytes > 0L) {
+                                ((downloadedBytes * 100L) / totalBytes).toInt().coerceIn(0, 100)
+                            } else {
+                                -1
+                            }
+                            if (percent != lastReportedPercent) {
+                                lastReportedPercent = percent
+                                onProgress(percent, downloadedBytes, totalBytes)
+                            }
+                        }
+                        output.flush()
+                    }
+                }
+
+                if (!targetFile.exists() || targetFile.length() < 100_000L) {
+                    targetFile.delete()
+                    return@withContext Result.failure(
+                        IllegalStateException("فایل دانلودشده معتبر نیست. لطفاً اتصال اینترنت را بررسی کنید.")
+                    )
+                }
+                onProgress(100, targetFile.length(), targetFile.length())
+                Result.success(targetFile)
+            }
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException("خطا در دانلود بروزرسانی از گیتهاب: ${e.localizedMessage ?: "عدم دسترسی"}"))
+        }
+    }
+
+    fun installDownloadedApk(context: Context, apkFile: File): Boolean {
+        return try {
+            if (!apkFile.exists() || apkFile.length() <= 0L) return false
+            val apkUri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                apkFile
+            )
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(apkUri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(intent)
+            true
+        } catch (_: Exception) {
             false
         }
     }

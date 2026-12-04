@@ -29,6 +29,58 @@ object JalaliCalendar {
         }
     }
 
+    data class ShamsiYearMonth(
+        val year: Int,
+        val month: Int
+    ) : Comparable<ShamsiYearMonth> {
+        val monthName: String
+            get() = getMonthName(month)
+
+        val key: String
+            get() = String.format(Locale.US, "%04d/%02d", year, month)
+
+        val displayTitle: String
+            get() = "$monthName ${NumberFormatUtils.toPersianDigits(year.toString())}"
+
+        override fun compareTo(other: ShamsiYearMonth): Int {
+            return (year * 100 + month).compareTo(other.year * 100 + other.month)
+        }
+
+        fun matches(shamsiDate: String, timestampMillis: Long): Boolean {
+            val normalized = normalizeShamsiDate(shamsiDate)
+            if (normalized != null) {
+                return normalized.startsWith("$key/")
+            }
+            if (timestampMillis > 0L) {
+                val j = fromTimestamp(timestampMillis)
+                return j.year == year && j.month == month
+            }
+            return false
+        }
+    }
+
+    fun currentYearMonth(): ShamsiYearMonth {
+        val today = now()
+        return ShamsiYearMonth(today.year, today.month)
+    }
+
+    fun extractYearMonth(shamsiDate: String, timestampMillis: Long): ShamsiYearMonth? {
+        val normalized = normalizeShamsiDate(shamsiDate)
+        if (normalized != null) {
+            val parts = normalized.split("/")
+            val y = parts.getOrNull(0)?.toIntOrNull()
+            val m = parts.getOrNull(1)?.toIntOrNull()
+            if (y != null && m != null && m in 1..12) {
+                return ShamsiYearMonth(y, m)
+            }
+        }
+        if (timestampMillis > 0L) {
+            val j = fromTimestamp(timestampMillis)
+            return ShamsiYearMonth(j.year, j.month)
+        }
+        return null
+    }
+
     private val monthNames = listOf(
         "فروردین", "اردیبهشت", "خرداد",
         "تیر", "مرداد", "شهریور",

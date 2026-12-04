@@ -463,48 +463,250 @@ fun TodayHourlyBarChart(
 }
 
 @Composable
+fun PeriodLargeNumbersSummaryCard(
+    income: Long,
+    expense: Long,
+    transactionCount: Int,
+    title: String,
+    subtitle: String,
+    onOpenReports: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val net = income - expense
+    val netColor = if (net >= 0L) ColorIncome else ColorExpense
+
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("today_large_numbers_card"),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 18.sp
+                        )
+                    )
+                    Text(
+                        text = "$subtitle • ${NumberFormatUtils.toPersianDigits(transactionCount.toString())} تراکنش",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (onOpenReports != null) {
+                    TextButton(
+                        onClick = onOpenReports,
+                        modifier = Modifier.testTag("today_open_reports_button")
+                    ) {
+                        Text("گزارش کامل", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            // Large Bold Income Box
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = ColorIncome.copy(alpha = 0.11f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("today_income_large_box")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(ColorIncome)
+                        )
+                        Text(
+                            text = "جمع درآمد (واریز)",
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = ColorIncome
+                            )
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = NumberFormatUtils.formatWithCommas(income),
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 28.sp,
+                                color = ColorIncome
+                            ),
+                            maxLines = 1
+                        )
+                        Text(
+                            text = "ریال",
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = ColorIncome.copy(alpha = 0.85f)
+                            ),
+                            modifier = Modifier.padding(bottom = 4.dp)
+                        )
+                    }
+                }
+            }
+
+            // Large Bold Expense Box
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = ColorExpense.copy(alpha = 0.11f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("today_expense_large_box")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(ColorExpense)
+                        )
+                        Text(
+                            text = "جمع هزینه (برداشت)",
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = ColorExpense
+                            )
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = NumberFormatUtils.formatWithCommas(expense),
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 28.sp,
+                                color = ColorExpense
+                            ),
+                            maxLines = 1
+                        )
+                        Text(
+                            text = "ریال",
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = ColorExpense.copy(alpha = 0.85f)
+                            ),
+                            modifier = Modifier.padding(bottom = 4.dp)
+                        )
+                    }
+                }
+            }
+
+            // Large Bold Net Flow Box
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("today_net_large_box")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "تراز خالص:",
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    )
+                    Row(
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "${if (net > 0L) "+" else ""}${NumberFormatUtils.formatWithCommas(net)}",
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 22.sp,
+                                color = netColor
+                            )
+                        )
+                        Text(
+                            text = "ریال",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = netColor.copy(alpha = 0.85f)
+                            ),
+                            modifier = Modifier.padding(bottom = 2.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun TodayLargeNumbersSummaryCard(
+    summary: TodayFinancialSummary,
+    onOpenReports: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    PeriodLargeNumbersSummaryCard(
+        income = summary.income,
+        expense = summary.expense,
+        transactionCount = summary.transactionCount,
+        title = "درآمد و هزینه امروز",
+        subtitle = "${summary.displayDate} (${NumberFormatUtils.toPersianDigits(summary.shamsiDate)})",
+        onOpenReports = onOpenReports,
+        modifier = modifier
+    )
+}
+
+@Composable
 fun DashboardTodayChartsSection(
     summary: TodayFinancialSummary,
     onOpenReports: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Column(
+    TodayLargeNumbersSummaryCard(
+        summary = summary,
+        onOpenReports = onOpenReports,
         modifier = modifier
-            .fillMaxWidth()
-            .testTag("dashboard_today_charts_section"),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Text(
-                    text = "گزارش نموداری امروز",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                )
-                Text(
-                    text = "${summary.displayDate} (${NumberFormatUtils.toPersianDigits(summary.transactionCount.toString())} تراکنش)",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            TextButton(onClick = onOpenReports) {
-                Text("گزارش کامل")
-            }
-        }
-
-        TodayIncomeExpenseComparisonChart(
-            income = summary.income,
-            expense = summary.expense,
-            title = "مقایسه درآمد و هزینه امروز",
-            subtitle = NumberFormatUtils.toPersianDigits(summary.shamsiDate)
-        )
-
-        TodayHourlyBarChart(
-            buckets = summary.hourlyBuckets,
-            title = "تفکیک ساعتی امروز"
-        )
-    }
+    )
 }

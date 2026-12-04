@@ -33,11 +33,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val allCards: StateFlow<List<BankCard>> = cardDao.getAllCards()
+        .map { list -> list.filter { it.currentBalance > 0L } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val totalAccountsBalance: StateFlow<Long> = allCards.map { list ->
         list.sumOf { it.currentBalance.coerceAtLeast(0L) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
+
+    // Current-month default selector for Hero Card (null = همه ماه‌ها)
+    val currentShamsiMonth: JalaliCalendar.ShamsiYearMonth = JalaliCalendar.currentYearMonth()
+    val selectedSummaryMonth = MutableStateFlow<JalaliCalendar.ShamsiYearMonth?>(currentShamsiMonth)
+
+    val availableSummaryMonths: StateFlow<List<JalaliCalendar.ShamsiYearMonth>> = allTransactions.map { list ->
+        val fromTx = list.mapNotNull { JalaliCalendar.extractYearMonth(it.shamsiDate, it.timestamp) }
+        (listOf(JalaliCalendar.currentYearMonth()) + fromTx)
+            .distinct()
+            .sortedDescending()
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), listOf(currentShamsiMonth))
+
+    val summaryMonthTransactions: StateFlow<List<Transaction>> = combine(
+        allTransactions,
+        selectedSummaryMonth
+    ) { list, month ->
+        if (month == null) list
+        else list.filter { month.matches(it.shamsiDate, it.timestamp) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val summaryMonthIncome: StateFlow<Long> = summaryMonthTransactions.map { list ->
+        list.filter { it.isDeposit }.sumOf { it.amount.coerceAtLeast(0L) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
+
+    val summaryMonthExpense: StateFlow<Long> = summaryMonthTransactions.map { list ->
+        list.filter { !it.isDeposit }.sumOf { it.amount.coerceAtLeast(0L) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
+
+    fun selectSummaryMonth(month: JalaliCalendar.ShamsiYearMonth?) {
+        selectedSummaryMonth.value = month
+    }
 
     // Canonical all-time totals strictly in Rials (single source of truth)
     val totalIncome: StateFlow<Long> = allTransactions.map { list ->
@@ -180,9 +212,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }.sortedByDescending { it.totalBalance + it.totalIncome + it.totalExpense }
     }
 
-    // Unfiltered Per-Bank Summaries for Dashboard (always matches Dashboard hero totals)
+    // Monthly Per-Bank Summaries for Dashboard (aligned with selected summary month)
     val allBankSummaries: StateFlow<List<BankSummary>> = combine(
-        allTransactions,
+        summaryMonthTransactions,
         allCards
     ) { txList, cards ->
         computeBankSummaries(txList, cards)
@@ -511,8 +543,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val cards = cardDao.getAllCardsSync()
             val card = cards.find { it.id == cardId }
             if (card != null) {
-                cardDao.update(card.copy(currentBalance = newBalance))
-                _userMessage.emit("مانده حساب ${card.bankName} به ${NumberFormatUtils.formatWithCommas(newBalance)} ریال بروزرسانی شد")
+                if (newBalance <= 0L) {
+                    cardDao.delete(card)
+                    _userMessage.emit("حساب ${card.bankName} به دلیل موجودی صفر حذف شد")
+                } else {
+                    cardDao.update(card.copy(currentBalance = newBalance))
+                    _userMessage.emit("مانده حساب ${card.bankName} به ${NumberFormatUtils.formatWithCommas(newBalance)} ریال بروزرسانی شد")
+                }
             }
         }
     }
@@ -596,7 +633,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     details.add("${NumberFormatUtils.toPersianDigits(report.repairedCount.toString())} اصلاح تاریخ و ریال")
                 }
                 if (report.removedOtpCount > 0) {
-                    details.add("${NumberFormatUtils.toPersianDigits(report.removedOtpCount.toString())} پیامک رمز حذف شد")
+                    details.add("${NumberFormatUtils.toPersianDigits(report.removedOtpCount.toString())} پیامک غیرتراکنشی حذف شد")
                 }
                 if (report.removedDuplicatesCount > 0) {
                     details.add("${NumberFormatUtils.toPersianDigits(report.removedDuplicatesCount.toString())} تکراری حذف شد")
@@ -648,12 +685,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveCard(card: BankCard) {
         viewModelScope.launch(Dispatchers.IO) {
-            if (card.id == 0L) {
-                cardDao.insert(card)
+            if (card.currentBalance <= 0L) {
+                _userMessage.emit("کارت یا حساب با موجودی صفر ثبت نمی‌شود")
+                return@launch
+            }
+            val cleanBank = card.bankName.trim()
+            val cleanCardNum = NumberFormatUtils.toEnglishDigits(card.cardNumber).trim()
+            val normalizedCard = card.copy(
+                bankName = cleanBank,
+                cardNumber = cleanCardNum
+            )
+            if (normalizedCard.id == 0L) {
+                cardDao.insert(normalizedCard)
                 _userMessage.emit("کارت جدید افزوده شد")
             } else {
-                cardDao.update(card)
-                _userMessage.emit("اطلاعات کارت بروزرسانی شد")
+                val previous = cardDao.getAllCardsSync().find { it.id == normalizedCard.id }
+                cardDao.update(normalizedCard)
+                if (previous != null && previous.bankName.trim() != cleanBank) {
+                    val prevCardNum = NumberFormatUtils.toEnglishDigits(previous.cardNumber).trim()
+                    val allTxs = transactionDao.getAllTransactionsSync()
+                    allTxs.filter { tx ->
+                        val txCard = NumberFormatUtils.toEnglishDigits(tx.cardNumber).trim()
+                        txCard == cleanCardNum || txCard == prevCardNum
+                    }.forEach { tx ->
+                        transactionDao.update(tx.copy(bankName = cleanBank))
+                    }
+                    _userMessage.emit("نام بانک به «$cleanBank» و مشخصات کارت بروزرسانی شد")
+                } else {
+                    _userMessage.emit("اطلاعات کارت بروزرسانی شد")
+                }
             }
         }
     }
@@ -786,6 +846,74 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             viewModelScope.launch {
                 _userMessage.emit("امکان باز کردن لینک دانلود بروزرسانی وجود نداشت")
             }
+        }
+    }
+
+    fun downloadAndInstallUpdate(context: Context, update: AppUpdateState.UpdateAvailable) {
+        if (updateState.value is AppUpdateState.Downloading) return
+        isUpdateBannerDismissed.value = false
+        viewModelScope.launch {
+            updateState.value = AppUpdateState.Downloading(
+                latestVersionName = update.latestVersionName,
+                progressPercent = 0,
+                downloadedBytes = 0L,
+                totalBytes = -1L
+            )
+            val result = GitHubUpdateManager.downloadApkToCache(
+                context = context.applicationContext,
+                downloadUrl = update.downloadUrl,
+                versionName = update.latestVersionName,
+                onProgress = { percent, downloaded, total ->
+                    updateState.value = AppUpdateState.Downloading(
+                        latestVersionName = update.latestVersionName,
+                        progressPercent = percent,
+                        downloadedBytes = downloaded,
+                        totalBytes = total
+                    )
+                }
+            )
+            result.onSuccess { apkFile ->
+                updateState.value = AppUpdateState.ReadyToInstall(
+                    latestVersionName = update.latestVersionName,
+                    apkFilePath = apkFile.absolutePath,
+                    downloadUrl = update.downloadUrl,
+                    releaseUrl = update.releaseUrl
+                )
+                if (!GitHubUpdateManager.canInstallPackages(context)) {
+                    _userMessage.emit("لطفاً مجوز «نصب از منابع ناشناس» را فعال کرده و سپس روی دکمه نصب بزنید")
+                    GitHubUpdateManager.openUnknownSourcesSettings(context)
+                } else {
+                    val launched = GitHubUpdateManager.installDownloadedApk(context, apkFile)
+                    if (launched) {
+                        _userMessage.emit("فایل بروزرسانی دانلود شد؛ صفحه نصب اندروید باز شد")
+                    } else {
+                        _userMessage.emit("فایل آماده است؛ برای نصب از دکمه نصب یا لینک مرورگر استفاده کنید")
+                    }
+                }
+            }.onFailure { err ->
+                updateState.value = update
+                _userMessage.emit(err.message ?: "خطا در دانلود فایل بروزرسانی از گیتهاب")
+            }
+        }
+    }
+
+    fun installReadyUpdate(context: Context) {
+        val ready = updateState.value as? AppUpdateState.ReadyToInstall ?: return
+        val apkFile = java.io.File(ready.apkFilePath)
+        if (!apkFile.exists()) {
+            checkForGitHubUpdate(silent = false)
+            return
+        }
+        if (!GitHubUpdateManager.canInstallPackages(context)) {
+            viewModelScope.launch {
+                _userMessage.emit("ابتدا مجوز «نصب از منابع ناشناس» را برای این برنامه فعال کنید")
+            }
+            GitHubUpdateManager.openUnknownSourcesSettings(context)
+            return
+        }
+        val launched = GitHubUpdateManager.installDownloadedApk(context, apkFile)
+        if (!launched) {
+            openUpdateDownload(context, ready.downloadUrl)
         }
     }
 

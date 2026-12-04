@@ -25,6 +25,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.data.model.Transaction
 import com.example.data.sms.SmsImportManager
+import com.example.data.update.AppUpdateState
 import com.example.ui.components.AddCardDialog
 import com.example.ui.components.TransactionDetailDialog
 import com.example.ui.screens.*
@@ -129,6 +130,7 @@ fun MainScreen(viewModel: MainViewModel) {
         }
 
         val isSyncingSms by viewModel.isSyncingSms.collectAsState()
+        val updateState by viewModel.updateState.collectAsState()
 
         Scaffold(
             topBar = {
@@ -149,6 +151,50 @@ fun MainScreen(viewModel: MainViewModel) {
                         titleContentColor = MaterialTheme.colorScheme.onSurface
                     ),
                     actions = {
+                        IconButton(
+                            onClick = {
+                                when (val st = updateState) {
+                                    is AppUpdateState.UpdateAvailable -> {
+                                        selectedTabIndex = 0
+                                        viewModel.downloadAndInstallUpdate(context, st)
+                                    }
+                                    is AppUpdateState.ReadyToInstall -> {
+                                        viewModel.installReadyUpdate(context)
+                                    }
+                                    is AppUpdateState.Checking, is AppUpdateState.Downloading -> {
+                                        selectedTabIndex = 0
+                                    }
+                                    else -> {
+                                        viewModel.checkForGitHubUpdate(silent = false)
+                                    }
+                                }
+                            },
+                            modifier = Modifier.testTag("appbar_github_update_action")
+                        ) {
+                            when (updateState) {
+                                is AppUpdateState.Checking, is AppUpdateState.Downloading -> {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(20.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                }
+                                is AppUpdateState.UpdateAvailable, is AppUpdateState.ReadyToInstall -> {
+                                    BadgedBox(badge = { Badge() }) {
+                                        Icon(
+                                            Icons.Default.SystemUpdate,
+                                            contentDescription = "بروزرسانی برنامه از گیتهاب",
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                                else -> {
+                                    Icon(
+                                        Icons.Default.SystemUpdate,
+                                        contentDescription = "بررسی بروزرسانی گیتهاب"
+                                    )
+                                }
+                            }
+                        }
                         IconButton(
                             onClick = {
                                 if (SmsImportManager.hasReadSmsPermission(context)) {
