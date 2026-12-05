@@ -1111,7 +1111,227 @@ class ExampleUnitTest {
             com.example.data.update.GitHubUpdateManager.DEFAULT_GITHUB_REPO
         )
     }
+
+    @Test
+    fun testSimultaneousInterAccountTransferWithFeeExcludedFromIncomeAndExpense() {
+        val currentYear = JalaliCalendar.now().year
+        val shamsiDate = String.format(java.util.Locale.US, "%04d/09/05", currentYear)
+        val tsSource = JalaliCalendar.parseShamsiToTimestamp(shamsiDate, "14:25")!!
+        val tsDest = JalaliCalendar.parseShamsiToTimestamp(shamsiDate, "14:26")!!
+        val tsRealIncome = JalaliCalendar.parseShamsiToTimestamp(shamsiDate, "09:10")!!
+        val tsRealExpense = JalaliCalendar.parseShamsiToTimestamp(shamsiDate, "18:30")!!
+
+        val sourceTransferWithdrawal = Transaction(
+            id = 301L,
+            bankName = "بانک رفاه",
+            cardNumber = "70832304",
+            type = "WITHDRAWAL",
+            amount = 10_007_200L, // 10,000,000 transferred + 7,200 Rials fee
+            balance = 407_448_699L,
+            category = "هزینه",
+            description = "برداشت کارت",
+            timestamp = tsSource,
+            shamsiDate = shamsiDate,
+            timeString = "14:25",
+            rawSms = "بانک رفاه\nحساب70832304\nکارت10,007,200-\nمانده407,448,699\n09/05-14:25"
+        )
+        val destTransferDeposit = Transaction(
+            id = 302L,
+            bankName = "بانک ملت",
+            cardNumber = "1256573706",
+            type = "DEPOSIT",
+            amount = 10_000_000L,
+            balance = 14_071_016L,
+            category = "درآمد",
+            description = "واریز به حساب",
+            timestamp = tsDest,
+            shamsiDate = shamsiDate,
+            timeString = "14:26",
+            rawSms = "بانک ملت\nحساب1256573706\nواریز10,000,000\nمانده14,071,016\n$shamsiDate-14:26"
+        )
+        val realIncome = Transaction(
+            id = 303L,
+            bankName = "بانک رفاه",
+            cardNumber = "70832304",
+            type = "DEPOSIT",
+            amount = 2_935_000L,
+            balance = 417_455_899L,
+            category = "درآمد",
+            description = "واریز پایا",
+            timestamp = tsRealIncome,
+            shamsiDate = shamsiDate,
+            timeString = "09:10",
+            rawSms = "بانک رفاه\nحساب70832304\nپایا2,935,000+\nمانده417,455,899\n09/05-09:10"
+        )
+        val realExpense = Transaction(
+            id = 304L,
+            bankName = "بانک ملت",
+            cardNumber = "1256573706",
+            type = "WITHDRAWAL",
+            amount = 450_000L,
+            balance = 13_621_016L,
+            category = "خرید",
+            description = "خرید از فروشگاه افق کوروش",
+            timestamp = tsRealExpense,
+            shamsiDate = shamsiDate,
+            timeString = "18:30",
+            rawSms = "بانک ملت\nبرداشت: 450,000 ریال\nحساب1256573706\nمانده: 13,621,016 ریال\n$shamsiDate-18:30\nخرید از فروشگاه افق کوروش"
+        )
+
+        val detection = com.example.data.db.InternalTransferDetector.detectAndMarkTransfers(
+            listOf(sourceTransferWithdrawal, destTransferDeposit, realIncome, realExpense)
+        )
+        assertEquals(1, detection.detectedPairsCount)
+        assertEquals(2, detection.updatedTransactions.size)
+
+        val markedSource = detection.transactions.first { it.id == 301L }
+        val markedDest = detection.transactions.first { it.id == 302L }
+        assertTrue(markedSource.isTransfer)
+        assertFalse(markedSource.isDeposit)
+        assertFalse(markedSource.isWithdrawal)
+        assertEquals("TRANSFER", markedSource.type)
+        assertEquals("انتقال", markedSource.category)
+        assertTrue(markedSource.description.contains("انتقال به بانک ملت"))
+        assertTrue(markedSource.description.contains("کارمزد ۷,۲۰۰ ریال"))
+
+        assertTrue(markedDest.isTransfer)
+        assertFalse(markedDest.isDeposit)
+        assertFalse(markedDest.isWithdrawal)
+        assertEquals("TRANSFER", markedDest.type)
+        assertEquals("انتقال", markedDest.category)
+        assertTrue(markedDest.description.contains("انتقال از بانک رفاه"))
+
+        // Recalculator must detect the pair and exclude both legs from income/expense totals
+        val plan = com.example.data.db.FinancialRecalculator.reconcileTransactionsInRials(
+            listOf(sourceTransferWithdrawal, destTransferDeposit, realIncome, realExpense)
+        )
+        assertEquals(1, plan.detectedTransfersCount)
+        val totalIncome = plan.keptTransactions.filter { it.isDeposit }.sumOf { it.amount }
+        val totalExpense = plan.keptTransactions.filter { it.isWithdrawal }.sumOf { it.amount }
+        assertEquals(2_935_000L, totalIncome)
+        assertEquals(450_000L, totalExpense)
+
+        // TodayChartAggregator must also exclude transfer legs from today's income & expense
+        val todaySummary = com.example.data.model.TodayChartAggregator.buildTodaySummary(
+            transactions = plan.keptTransactions,
+            targetJalali = JalaliCalendar.JalaliDate(currentYear, 9, 5)
+        )
+        assertEquals(2_935_000L, todaySummary.income)
+        assertEquals(450_000L, todaySummary.expense)
+
+        // Excel export must label TRANSFER clearly
+        val csv = ExcelExporter.generateCsvContent(listOf(markedSource))
+        assertTrue(csv.contains("انتقال بین حساب‌ها"))
+    }
+
+    @Test
+    fun testZeroFeeTransferDetectedAndNonTransfersNotFalselyMatched() {
+        val shamsiDate = "1405/09/05"
+        val tsBase = JalaliCalendar.parseShamsiToTimestamp(shamsiDate, "11:00")!!
+        val tsPlus2Min = JalaliCalendar.parseShamsiToTimestamp(shamsiDate, "11:02")!!
+        val tsPlus30Min = JalaliCalendar.parseShamsiToTimestamp(shamsiDate, "11:30")!!
+
+        // 1. Zero-fee simultaneous transfer across distinct accounts -> matched
+        val zeroFeeW = Transaction(
+            id = 401L, bankName = "بانک رفاه", cardNumber = "70832304",
+            type = "WITHDRAWAL", amount = 5_000_000L, balance = 10_000_000L,
+            category = "هزینه", description = "برداشت", timestamp = tsBase,
+            shamsiDate = shamsiDate, timeString = "11:00", rawSms = ""
+        )
+        val zeroFeeD = Transaction(
+            id = 402L, bankName = "بانک رفاه", cardNumber = "391778596",
+            type = "DEPOSIT", amount = 5_000_000L, balance = 15_000_000L,
+            category = "درآمد", description = "واریز", timestamp = tsPlus2Min,
+            shamsiDate = shamsiDate, timeString = "11:02", rawSms = ""
+        )
+        val zeroFeeRes = com.example.data.db.InternalTransferDetector.detectAndMarkTransfers(listOf(zeroFeeW, zeroFeeD))
+        assertEquals(1, zeroFeeRes.detectedPairsCount)
+        assertFalse(zeroFeeRes.transactions.first { it.id == 401L }.description.contains("کارمزد"))
+
+        // 2. Same account withdrawal + deposit -> NOT matched
+        val sameAccD = zeroFeeD.copy(id = 403L, cardNumber = "70832304")
+        assertEquals(0, com.example.data.db.InternalTransferDetector.detectAndMarkTransfers(listOf(zeroFeeW, sameAccD)).detectedPairsCount)
+
+        // 3. Withdrawal smaller than deposit -> NOT matched
+        val smallerW = zeroFeeW.copy(id = 404L, amount = 4_990_000L)
+        assertEquals(0, com.example.data.db.InternalTransferDetector.detectAndMarkTransfers(listOf(smallerW, zeroFeeD)).detectedPairsCount)
+
+        // 4. More than 10 minutes apart -> NOT matched
+        val lateD = zeroFeeD.copy(id = 405L, timestamp = tsPlus30Min, timeString = "11:30")
+        assertEquals(0, com.example.data.db.InternalTransferDetector.detectAndMarkTransfers(listOf(zeroFeeW, lateD)).detectedPairsCount)
+
+        // 5. Difference far above bank fee cap (2,000,000 Rials diff on 8M) -> NOT matched
+        val bigDiffW = zeroFeeW.copy(id = 406L, amount = 10_000_000L)
+        val bigDiffD = zeroFeeD.copy(id = 407L, amount = 8_000_000L)
+        assertEquals(0, com.example.data.db.InternalTransferDetector.detectAndMarkTransfers(listOf(bigDiffW, bigDiffD)).detectedPairsCount)
+
+        // 6. Explicit POS store purchase -> NOT matched
+        val posPurchase = zeroFeeW.copy(
+            id = 408L,
+            description = "خرید از فروشگاه افق کوروش",
+            rawSms = "خرید از فروشگاه افق کوروش مبلغ 5,000,000 ریال"
+        )
+        assertEquals(0, com.example.data.db.InternalTransferDetector.detectAndMarkTransfers(listOf(posPurchase, zeroFeeD)).detectedPairsCount)
+    }
+
+    @Test
+    fun testGitHubTokenNormalizationAndReleaseListFallback() {
+        val mgr = com.example.data.update.GitHubUpdateManager
+        assertEquals("ghp_abc123", mgr.normalizeToken("  Bearer ghp_abc123  "))
+        assertEquals("github_pat_xyz", mgr.normalizeToken("token \"github_pat_xyz\""))
+        assertEquals("https://github.com/mimghr1358-creator/sms-apk/releases", mgr.buildReleasesPageUrl("mimghr1358-creator/sms-apk"))
+
+        // Empty list [] returns null (signals public repo with no releases yet)
+        assertNull(mgr.parseReleaseListJson("[]", currentVersionCode = 1151, currentVersionName = "1.3.15"))
+
+        // List with a draft + a prerelease containing valid APK asset and API URL for private repo download
+        val listJson = """
+            [
+              {
+                "tag_name": "v1.3.17-draft",
+                "draft": true,
+                "prerelease": false,
+                "html_url": "https://github.com/mimghr1358-creator/sms-apk/releases/tag/v1.3.17-draft",
+                "body": "- **Version Code**: 1171",
+                "assets": []
+              },
+              {
+                "tag_name": "v1.3.16",
+                "name": "نسخه 1.3.16 (Build #16)",
+                "draft": false,
+                "prerelease": true,
+                "html_url": "https://github.com/mimghr1358-creator/sms-apk/releases/tag/v1.3.16",
+                "body": "- **Version Name**: 1.3.16\n- **Version Code**: 1161",
+                "assets": [
+                  {
+                    "name": "sms-apk-v1.3.16.apk",
+                    "url": "https://api.github.com/repos/mimghr1358-creator/sms-apk/releases/assets/998877",
+                    "browser_download_url": "https://github.com/mimghr1358-creator/sms-apk/releases/download/v1.3.16/sms-apk-v1.3.16.apk",
+                    "size": 15234000,
+                    "state": "uploaded"
+                  }
+                ]
+              }
+            ]
+        """.trimIndent()
+
+        val state = mgr.parseReleaseListJson(
+            jsonBody = listJson,
+            currentVersionCode = 1151,
+            currentVersionName = "1.3.15"
+        )
+        assertTrue(state is com.example.data.update.AppUpdateState.UpdateAvailable)
+        val update = state as com.example.data.update.AppUpdateState.UpdateAvailable
+        assertEquals("1.3.16", update.latestVersionName)
+        assertEquals(1161, update.latestVersionCode)
+        assertEquals(
+            "https://api.github.com/repos/mimghr1358-creator/sms-apk/releases/assets/998877",
+            update.apiAssetUrl
+        )
+    }
 }
+
+
 
 
 

@@ -18,7 +18,7 @@ data class Transaction(
     val id: Long = 0,
     val bankName: String,
     val cardNumber: String,
-    val type: String, // "DEPOSIT" (واریز) or "WITHDRAWAL" (برداشت)
+    val type: String, // "DEPOSIT" (واریز), "WITHDRAWAL" (برداشت), or "TRANSFER" (انتقال بین حساب‌ها)
     val amount: Long, // in Rials
     val balance: Long? = null, // in Rials
     val category: String, // "درآمد", "هزینه", "خرید", "انتقال", "سایر"
@@ -28,6 +28,12 @@ data class Transaction(
     val timeString: String, // e.g. "14:32"
     val rawSms: String = ""
 ) {
+    val isTransfer: Boolean
+        get() = type.trim().equals("TRANSFER", ignoreCase = true) || type.trim() == "انتقال"
+
     val isDeposit: Boolean
-        get() = type.trim().equals("DEPOSIT", ignoreCase = true) || type.trim() == "واریز"
+        get() = !isTransfer && (type.trim().equals("DEPOSIT", ignoreCase = true) || type.trim() == "واریز")
+
+    val isWithdrawal: Boolean
+        get() = !isTransfer && !isDeposit
 }

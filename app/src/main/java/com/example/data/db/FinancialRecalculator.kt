@@ -17,14 +17,16 @@ data class RecalculationReport(
     val updatedCardsCount: Int,
     val totalIncomeRials: Long,
     val totalExpenseRials: Long,
-    val removedOtpCount: Int = 0
+    val removedOtpCount: Int = 0,
+    val detectedTransfersCount: Int = 0
 )
 
 data class TransactionReconciliationPlan(
     val keptTransactions: List<Transaction>,
     val updatedTransactions: List<Transaction>,
     val duplicateIdsToDelete: List<Long>,
-    val invalidOtpIdsToDelete: List<Long> = emptyList()
+    val invalidOtpIdsToDelete: List<Long> = emptyList(),
+    val detectedTransfersCount: Int = 0
 )
 
 /**
@@ -81,11 +83,21 @@ object FinancialRecalculator {
             kept.add(repaired)
         }
 
+        // Detect simultaneous inter-account transfers across distinct accounts (with source-bank fee tolerance)
+        val transferResult = InternalTransferDetector.detectAndMarkTransfers(kept)
+        val originalById = ordered.associateBy { it.id }
+        val finalKept = transferResult.transactions
+        val finalUpdated = finalKept.filter { item ->
+            val orig = originalById[item.id]
+            orig != null && orig != item
+        }
+
         return TransactionReconciliationPlan(
-            keptTransactions = kept,
-            updatedTransactions = updated,
+            keptTransactions = finalKept,
+            updatedTransactions = finalUpdated,
             duplicateIdsToDelete = duplicateIds,
-            invalidOtpIdsToDelete = invalidOtpIds
+            invalidOtpIdsToDelete = invalidOtpIds,
+            detectedTransfersCount = transferResult.detectedPairsCount
         )
     }
 
@@ -97,7 +109,11 @@ object FinancialRecalculator {
         val normalizedBank = tx.bankName.trim().ifBlank { "نامشخص" }
         val normalizedCard = NumberFormatUtils.toEnglishDigits(tx.cardNumber).trim().ifBlank { "کارت اصلی" }
         val normalizedDate = JalaliCalendar.normalizeShamsiDate(tx.shamsiDate) ?: tx.shamsiDate.trim()
-        val normalizedType = if (tx.isDeposit) "DEPOSIT" else "WITHDRAWAL"
+        val normalizedType = when {
+            tx.isTransfer -> "TRANSFER"
+            tx.isDeposit -> "DEPOSIT"
+            else -> "WITHDRAWAL"
+        }
 
         if (tx.rawSms.isNotBlank()) {
             val hasExplicitDate = BankSmsParser.hasExplicitDate(tx.rawSms)
@@ -130,8 +146,9 @@ object FinancialRecalculator {
                 } else {
                     normalizedCard
                 }
-                val fixedType = parsed.type
+                val fixedType = if (tx.isTransfer) "TRANSFER" else parsed.type
                 val fixedCategory = when {
+                    fixedType == "TRANSFER" -> "انتقال"
                     fixedType == "DEPOSIT" && (tx.category == "هزینه" || tx.category == "خرید") -> "درآمد"
                     fixedType == "WITHDRAWAL" && tx.category == "درآمد" -> "هزینه"
                     else -> tx.category
@@ -176,7 +193,11 @@ object FinancialRecalculator {
         val card = NumberFormatUtils.toEnglishDigits(tx.cardNumber).trim()
         val date = NumberFormatUtils.toEnglishDigits(tx.shamsiDate).trim()
         val time = NumberFormatUtils.toEnglishDigits(tx.timeString).trim()
-        val type = if (tx.isDeposit) "DEPOSIT" else "WITHDRAWAL"
+        val type = when {
+            tx.isTransfer -> "TRANSFER"
+            tx.isDeposit -> "DEPOSIT"
+            else -> "WITHDRAWAL"
+        }
         return "${tx.bankName.trim()}|$card|$type|${tx.amount}|${tx.balance ?: -1L}|$date|$time"
     }
 
@@ -280,7 +301,7 @@ object FinancialRecalculator {
             .filter { it.isDeposit }
             .sumOf { it.amount.coerceAtLeast(0L) }
         val totalExpense = plan.keptTransactions
-            .filter { !it.isDeposit }
+            .filter { it.isWithdrawal }
             .sumOf { it.amount.coerceAtLeast(0L) }
 
         return RecalculationReport(
@@ -290,25 +311,26 @@ object FinancialRecalculator {
             updatedCardsCount = cardsToUpdate.size + createdCardsCount,
             totalIncomeRials = totalIncome,
             totalExpenseRials = totalExpense,
-            removedOtpCount = plan.invalidOtpIdsToDelete.size
+            removedOtpCount = plan.invalidOtpIdsToDelete.size,
+            detectedTransfersCount = plan.detectedTransfersCount
         )
     }
 
     private const val REPAIR_PREFS_NAME = "financial_repair_prefs"
-    private const val KEY_AUTO_REPAIR_V3 = "bank_refah_date_amount_otp_notice_zero_card_repair_v3"
+    private const val KEY_AUTO_REPAIR_V4 = "bank_refah_date_otp_notice_zero_card_transfer_repair_v4"
 
     /**
      * Runs a one-time automatic repair after app upgrade to fix previously misparsed
      * Bank Refah dates, truncated card-prefixed amounts, remove non-transaction OTP/notice SMS,
-     * and purge zero-balance bank cards/accounts.
+     * purge zero-balance bank cards/accounts, and classify simultaneous inter-account transfers.
      */
     suspend fun runOneTimeAutoRepairIfNeeded(context: Context, db: AppDatabase): Boolean {
         val prefs = context.getSharedPreferences(REPAIR_PREFS_NAME, Context.MODE_PRIVATE)
-        if (prefs.getBoolean(KEY_AUTO_REPAIR_V3, false)) {
+        if (prefs.getBoolean(KEY_AUTO_REPAIR_V4, false)) {
             return false
         }
         recalculateDatabaseInRials(db)
-        prefs.edit().putBoolean(KEY_AUTO_REPAIR_V3, true).apply()
+        prefs.edit().putBoolean(KEY_AUTO_REPAIR_V4, true).apply()
         return true
     }
 }

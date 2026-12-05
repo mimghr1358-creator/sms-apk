@@ -11,6 +11,7 @@ import com.example.BuildConfig
 import com.squareup.moshi.Json
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
+import com.squareup.moshi.Types
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -38,7 +39,8 @@ sealed class AppUpdateState {
         val releaseUrl: String,
         val releaseNotes: String,
         val remoteSigningSha256: String? = null,
-        val isSignatureCompatible: Boolean? = null
+        val isSignatureCompatible: Boolean? = null,
+        val apiAssetUrl: String? = null
     ) : AppUpdateState()
 
     data class Downloading(
@@ -72,6 +74,7 @@ data class GitHubReleaseDto(
 @JsonClass(generateAdapter = true)
 data class GitHubAssetDto(
     @Json(name = "name") val name: String = "",
+    @Json(name = "url") val apiUrl: String = "",
     @Json(name = "browser_download_url") val browserDownloadUrl: String = "",
     @Json(name = "size") val size: Long = -1L,
     @Json(name = "state") val state: String = "uploaded"
@@ -81,6 +84,7 @@ object GitHubUpdateManager {
 
     private const val PREFS_NAME = "github_update_prefs"
     private const val KEY_GITHUB_REPO = "github_repo_slug"
+    private const val KEY_GITHUB_TOKEN = "github_personal_token"
     const val DEFAULT_GITHUB_REPO = "mimghr1358-creator/sms-apk"
 
     private val client: OkHttpClient by lazy {
@@ -118,6 +122,34 @@ object GitHubUpdateManager {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putString(KEY_GITHUB_REPO, normalized).apply()
         return normalized
+    }
+
+    fun normalizeToken(rawToken: String?): String {
+        return rawToken.orEmpty()
+            .trim()
+            .removePrefix("Bearer ")
+            .removePrefix("bearer ")
+            .removePrefix("token ")
+            .removePrefix("Token ")
+            .trim()
+            .trim('"', '\'')
+    }
+
+    fun getConfiguredToken(context: Context): String {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return normalizeToken(prefs.getString(KEY_GITHUB_TOKEN, null))
+    }
+
+    fun saveConfiguredToken(context: Context, rawToken: String): String {
+        val clean = normalizeToken(rawToken)
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putString(KEY_GITHUB_TOKEN, clean).apply()
+        return clean
+    }
+
+    fun buildReleasesPageUrl(repoSlug: String): String {
+        val clean = normalizeRepoSlug(repoSlug)
+        return if (clean.isNotBlank()) "https://github.com/$clean/releases" else "https://github.com"
     }
 
     fun getInstalledSigningSha256(context: Context): String? {
@@ -262,6 +294,62 @@ object GitHubUpdateManager {
         return Regex("\\d+").findAll(version).mapNotNull { it.value.toIntOrNull() }.toList()
     }
 
+    private fun findValidApkAsset(release: GitHubReleaseDto): GitHubAssetDto? {
+        return release.assets.firstOrNull { asset ->
+            asset.name.endsWith(".apk", ignoreCase = true) &&
+                (asset.browserDownloadUrl.isNotBlank() || asset.apiUrl.isNotBlank()) &&
+                !asset.state.equals("starter", ignoreCase = true) &&
+                asset.size != 0L
+        }
+    }
+
+    private fun evaluateReleaseDto(
+        release: GitHubReleaseDto,
+        currentVersionCode: Int,
+        currentVersionName: String,
+        installedSigningSha256: String?
+    ): AppUpdateState {
+        val apkAsset = findValidApkAsset(release)
+        val remoteVersionCode = parseRemoteVersionCode(release.tagName, release.name, release.body)
+        val remoteSha256 = parseRemoteSigningSha256(release.body)
+        val compatible = isSignatureCompatible(installedSigningSha256, remoteSha256)
+        val displayVersion = release.tagName.trim().removePrefix("v").ifBlank {
+            release.name?.trim().orEmpty().ifBlank { "جدید" }
+        }
+
+        return if (isRemoteVersionNewer(currentVersionCode, currentVersionName, remoteVersionCode, displayVersion)) {
+            if (apkAsset == null) {
+                return AppUpdateState.Error(
+                    "نسخه $displayVersion منتشر شده اما فایل APK آن به صورت کامل در گیتهاب بارگذاری نشده است. لطفاً کمی بعد دوباره بررسی کنید."
+                )
+            }
+            val downloadUrl = apkAsset.browserDownloadUrl.ifBlank { apkAsset.apiUrl }
+            val summaryNotes = release.body.orEmpty()
+                .lines()
+                .map { it.trim() }
+                .filter { it.isNotBlank() && !it.startsWith("###") }
+                .take(3)
+                .joinToString("\n")
+
+            AppUpdateState.UpdateAvailable(
+                latestVersionName = displayVersion,
+                latestVersionCode = remoteVersionCode,
+                downloadUrl = downloadUrl,
+                releaseUrl = release.htmlUrl,
+                releaseNotes = summaryNotes,
+                remoteSigningSha256 = remoteSha256,
+                isSignatureCompatible = compatible,
+                apiAssetUrl = apkAsset.apiUrl.ifBlank { null }
+            )
+        } else {
+            AppUpdateState.UpToDate(
+                currentVersionName = currentVersionName,
+                currentVersionCode = currentVersionCode,
+                latestTag = release.tagName.ifBlank { null }
+            )
+        }
+    }
+
     fun parseLatestReleaseJson(
         jsonBody: String,
         currentVersionCode: Int = BuildConfig.VERSION_CODE,
@@ -272,88 +360,137 @@ object GitHubUpdateManager {
             val adapter = moshi.adapter(GitHubReleaseDto::class.java)
             val release = adapter.fromJson(jsonBody)
                 ?: return AppUpdateState.Error("پاسخ نامعتبر از سرور گیتهاب دریافت شد")
-
-            val apkAsset = release.assets.firstOrNull { asset ->
-                asset.name.endsWith(".apk", ignoreCase = true) &&
-                    asset.browserDownloadUrl.isNotBlank() &&
-                    !asset.state.equals("starter", ignoreCase = true) &&
-                    asset.size != 0L
-            }
-            val remoteVersionCode = parseRemoteVersionCode(release.tagName, release.name, release.body)
-            val remoteSha256 = parseRemoteSigningSha256(release.body)
-            val compatible = isSignatureCompatible(installedSigningSha256, remoteSha256)
-            val displayVersion = release.tagName.trim().removePrefix("v").ifBlank {
-                release.name?.trim().orEmpty().ifBlank { "جدید" }
-            }
-
-            if (isRemoteVersionNewer(currentVersionCode, currentVersionName, remoteVersionCode, displayVersion)) {
-                if (apkAsset == null) {
-                    return AppUpdateState.Error(
-                        "نسخه $displayVersion منتشر شده اما فایل APK آن به صورت کامل در گیتهاب بارگذاری نشده است. لطفاً کمی بعد دوباره بررسی کنید."
-                    )
-                }
-                val downloadUrl = apkAsset.browserDownloadUrl
-                val summaryNotes = release.body.orEmpty()
-                    .lines()
-                    .map { it.trim() }
-                    .filter { it.isNotBlank() && !it.startsWith("###") }
-                    .take(3)
-                    .joinToString("\n")
-
-                AppUpdateState.UpdateAvailable(
-                    latestVersionName = displayVersion,
-                    latestVersionCode = remoteVersionCode,
-                    downloadUrl = downloadUrl,
-                    releaseUrl = release.htmlUrl,
-                    releaseNotes = summaryNotes,
-                    remoteSigningSha256 = remoteSha256,
-                    isSignatureCompatible = compatible
-                )
-            } else {
-                AppUpdateState.UpToDate(
-                    currentVersionName = currentVersionName,
-                    currentVersionCode = currentVersionCode,
-                    latestTag = release.tagName.ifBlank { null }
-                )
-            }
+            evaluateReleaseDto(
+                release = release,
+                currentVersionCode = currentVersionCode,
+                currentVersionName = currentVersionName,
+                installedSigningSha256 = installedSigningSha256
+            )
         } catch (e: Exception) {
             AppUpdateState.Error("خطا در پردازش اطلاعات انتشار گیتهاب")
         }
+    }
+
+    /**
+     * Parses a JSON array from /repos/{owner}/{repo}/releases and selects the newest published release
+     * (preferring one with an uploaded APK asset). Returns null if no non-draft releases exist.
+     */
+    fun parseReleaseListJson(
+        jsonBody: String,
+        currentVersionCode: Int = BuildConfig.VERSION_CODE,
+        currentVersionName: String = BuildConfig.VERSION_NAME,
+        installedSigningSha256: String? = null
+    ): AppUpdateState? {
+        return try {
+            val listType = Types.newParameterizedType(List::class.java, GitHubReleaseDto::class.java)
+            val adapter = moshi.adapter<List<GitHubReleaseDto>>(listType)
+            val releases = adapter.fromJson(jsonBody).orEmpty()
+            val published = releases.filter { !it.draft }
+            if (published.isEmpty()) return null
+            val chosen = published.firstOrNull { findValidApkAsset(it) != null } ?: published.first()
+            evaluateReleaseDto(
+                release = chosen,
+                currentVersionCode = currentVersionCode,
+                currentVersionName = currentVersionName,
+                installedSigningSha256 = installedSigningSha256
+            )
+        } catch (e: Exception) {
+            AppUpdateState.Error("خطا در پردازش لیست انتشارهای گیتهاب")
+        }
+    }
+
+    private fun buildApiRequest(url: String, currentVersionName: String, cleanToken: String): Request {
+        val builder = Request.Builder()
+            .url(url)
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .header("User-Agent", "BankSmsManager-Android/$currentVersionName")
+        if (cleanToken.isNotBlank()) {
+            builder.header("Authorization", "Bearer $cleanToken")
+        }
+        return builder.build()
     }
 
     suspend fun checkLatestRelease(
         repoSlug: String,
         currentVersionCode: Int = BuildConfig.VERSION_CODE,
         currentVersionName: String = BuildConfig.VERSION_NAME,
-        installedSigningSha256: String? = null
+        installedSigningSha256: String? = null,
+        githubToken: String? = null
     ): AppUpdateState = withContext(Dispatchers.IO) {
         val cleanRepo = normalizeRepoSlug(repoSlug)
         if (cleanRepo.isBlank()) {
             return@withContext AppUpdateState.RepoNotConfigured
         }
+        val cleanToken = normalizeToken(githubToken)
 
-        val url = "https://api.github.com/repos/$cleanRepo/releases/latest"
-        val request = Request.Builder()
-            .url(url)
-            .header("Accept", "application/vnd.github+json")
-            .header("User-Agent", "BankSmsManager-Android/$currentVersionName")
-            .build()
+        val latestUrl = "https://api.github.com/repos/$cleanRepo/releases/latest"
+        val latestRequest = buildApiRequest(latestUrl, currentVersionName, cleanToken)
 
         try {
-            client.newCall(request).execute().use { response ->
+            client.newCall(latestRequest).execute().use { response ->
                 when (response.code) {
                     200 -> {
                         val bodyStr = response.body?.string().orEmpty()
-                        parseLatestReleaseJson(
+                        return@withContext parseLatestReleaseJson(
                             jsonBody = bodyStr,
                             currentVersionCode = currentVersionCode,
                             currentVersionName = currentVersionName,
                             installedSigningSha256 = installedSigningSha256
                         )
                     }
-                    404 -> AppUpdateState.Error("انتشاری (Release) در مخزن $cleanRepo یافت نشد یا مخزن خصوصی است")
-                    403 -> AppUpdateState.Error("محدودیت موقت درخواست به گیتهاب؛ کمی بعد دوباره تلاش کنید")
-                    else -> AppUpdateState.Error("خطا در اتصال به گیتهاب (کد ${response.code})")
+                    401 -> {
+                        return@withContext AppUpdateState.Error(
+                            "توکن گیتهاب نامعتبر یا منقضی شده است. لطفاً یک Personal Access Token معتبر (با دسترسی Contents: Read) وارد کنید."
+                        )
+                    }
+                    403 -> {
+                        return@withContext AppUpdateState.Error(
+                            if (cleanToken.isNotBlank()) {
+                                "توکن گیتهاب دسترسی کافی به مخزن $cleanRepo ندارد یا محدودیت درخواست فعال شده است."
+                            } else {
+                                "محدودیت موقت درخواست به گیتهاب؛ کمی بعد دوباره تلاش کنید یا توکن گیتهاب وارد کنید."
+                            }
+                        )
+                    }
+                    404 -> {
+                        // Fallback to /releases?per_page=10 so pre-releases or repos without a 'latest' flag still work,
+                        // and so we can distinguish an empty public repo from a private/non-existent repo.
+                    }
+                    else -> {
+                        return@withContext AppUpdateState.Error("خطا در اتصال به گیتهاب (کد ${response.code})")
+                    }
+                }
+            }
+
+            val listUrl = "https://api.github.com/repos/$cleanRepo/releases?per_page=10"
+            val listRequest = buildApiRequest(listUrl, currentVersionName, cleanToken)
+            client.newCall(listRequest).execute().use { listResponse ->
+                when (listResponse.code) {
+                    200 -> {
+                        val bodyStr = listResponse.body?.string().orEmpty()
+                        val parsed = parseReleaseListJson(
+                            jsonBody = bodyStr,
+                            currentVersionCode = currentVersionCode,
+                            currentVersionName = currentVersionName,
+                            installedSigningSha256 = installedSigningSha256
+                        )
+                        parsed ?: AppUpdateState.Error(
+                            "مخزن $cleanRepo در دسترس است اما هنوز هیچ انتشار (Release) در آن ثبت نشده است. مطمئن شوید بیلد گیتهاب در تب Actions با موفقیت به پایان رسیده باشد."
+                        )
+                    }
+                    401 -> AppUpdateState.Error(
+                        "توکن گیتهاب نامعتبر یا منقضی شده است. لطفاً یک Personal Access Token معتبر وارد کنید."
+                    )
+                    404 -> AppUpdateState.Error(
+                        if (cleanToken.isNotBlank()) {
+                            "مخزن $cleanRepo با این توکن یافت نشد. از صحت نام مخزن و دسترسی Contents (Read-only) توکن اطمینان حاصل کنید."
+                        } else {
+                            "مخزن $cleanRepo خصوصی (Private) است یا یافت نشد. برای بروزرسانی مستقیم، یا مخزن را در تنظیمات گیتهاب Public کنید، یا توکن گیتهاب (Personal Access Token) را در کادر پایین وارد و ذخیره کنید."
+                        }
+                    )
+                    403 -> AppUpdateState.Error("محدودیت دسترسی یا سقف درخواست گیتهاب؛ کمی بعد دوباره تلاش کنید.")
+                    else -> AppUpdateState.Error("خطا در اتصال به گیتهاب (کد ${listResponse.code})")
                 }
             }
         } catch (e: Exception) {
@@ -404,6 +541,8 @@ object GitHubUpdateManager {
         context: Context,
         downloadUrl: String,
         versionName: String,
+        apiAssetUrl: String? = null,
+        githubToken: String? = null,
         onProgress: (percent: Int, downloadedBytes: Long, totalBytes: Long) -> Unit
     ): Result<File> = withContext(Dispatchers.IO) {
         try {
@@ -418,13 +557,20 @@ object GitHubUpdateManager {
             val safeVersion = versionName.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "latest" }
             val targetFile = File(updatesDir, "app-update-$safeVersion.apk")
 
-            val request = Request.Builder()
-                .url(downloadUrl)
+            val cleanToken = normalizeToken(githubToken)
+            val useAuthenticatedApiAsset = cleanToken.isNotBlank() && !apiAssetUrl.isNullOrBlank()
+            val effectiveUrl = if (useAuthenticatedApiAsset) apiAssetUrl!! else downloadUrl
+
+            val reqBuilder = Request.Builder()
+                .url(effectiveUrl)
                 .header("Accept", "application/octet-stream")
                 .header("User-Agent", "BankSmsManager-Android/${BuildConfig.VERSION_NAME}")
-                .build()
+            if (useAuthenticatedApiAsset) {
+                reqBuilder.header("Authorization", "Bearer $cleanToken")
+                reqBuilder.header("X-GitHub-Api-Version", "2022-11-28")
+            }
 
-            downloadClient.newCall(request).execute().use { response ->
+            downloadClient.newCall(reqBuilder.build()).execute().use { response ->
                 if (!response.isSuccessful) {
                     return@withContext Result.failure(
                         IllegalStateException("خطا در دانلود فایل از گیتهاب (کد ${response.code})")
@@ -458,10 +604,10 @@ object GitHubUpdateManager {
                     }
                 }
 
-                if (!targetFile.exists() || targetFile.length() < 100_000L) {
+                if (!targetFile.exists() || targetFile.length() < 100_000L || !isValidZipApkFile(targetFile)) {
                     targetFile.delete()
                     return@withContext Result.failure(
-                        IllegalStateException("فایل دانلودشده معتبر نیست. لطفاً اتصال اینترنت را بررسی کنید.")
+                        IllegalStateException("فایل دانلودشده معتبر نیست (ممکن است مخزن خصوصی باشد و نیاز به توکن گیتهاب داشته باشد).")
                     )
                 }
                 onProgress(100, targetFile.length(), targetFile.length())
@@ -469,6 +615,18 @@ object GitHubUpdateManager {
             }
         } catch (e: Exception) {
             Result.failure(IllegalStateException("خطا در دانلود بروزرسانی از گیتهاب: ${e.localizedMessage ?: "عدم دسترسی"}"))
+        }
+    }
+
+    private fun isValidZipApkFile(file: File): Boolean {
+        return try {
+            file.inputStream().use { stream ->
+                val b0 = stream.read()
+                val b1 = stream.read()
+                b0 == 0x50 && b1 == 0x4B // "PK" ZIP/APK header
+            }
+        } catch (_: Exception) {
+            false
         }
     }
 

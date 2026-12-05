@@ -32,7 +32,11 @@ fun TransactionItemCard(
 ) {
     var showMenu by remember { mutableStateOf(false) }
 
-    val (badgeColor, badgeBgColor, icon) = getCategoryStyling(transaction.category, transaction.isDeposit)
+    val (badgeColor, badgeBgColor, icon) = if (transaction.isTransfer) {
+        Triple(ColorTransfer, ColorTransferLight, Icons.Default.SwapHoriz)
+    } else {
+        getCategoryStyling(transaction.category, transaction.isDeposit)
+    }
 
     Card(
         modifier = modifier
@@ -113,7 +117,7 @@ fun TransactionItemCard(
                         shape = RoundedCornerShape(6.dp)
                     ) {
                         Text(
-                            text = transaction.category,
+                            text = if (transaction.isTransfer) "انتقال بین حساب" else transaction.category,
                             style = MaterialTheme.typography.labelSmall,
                             color = badgeColor,
                             fontWeight = FontWeight.Medium,
@@ -145,8 +149,16 @@ fun TransactionItemCard(
             Column(
                 horizontalAlignment = Alignment.End
             ) {
-                val amountPrefix = if (transaction.isDeposit) "+ " else "- "
-                val amountColor = if (transaction.isDeposit) ColorIncome else ColorExpense
+                val amountPrefix = when {
+                    transaction.isTransfer -> "⇄ "
+                    transaction.isDeposit -> "+ "
+                    else -> "- "
+                }
+                val amountColor = when {
+                    transaction.isTransfer -> ColorTransfer
+                    transaction.isDeposit -> ColorIncome
+                    else -> ColorExpense
+                }
 
                 Text(
                     text = "$amountPrefix${NumberFormatUtils.formatWithCommas(transaction.amount)}",

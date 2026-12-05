@@ -27,6 +27,7 @@ import androidx.compose.ui.window.Dialog
 import com.example.data.model.Transaction
 import com.example.ui.theme.ColorExpense
 import com.example.ui.theme.ColorIncome
+import com.example.ui.theme.ColorTransfer
 import com.example.util.JalaliCalendar
 import com.example.util.NumberFormatUtils
 
@@ -41,7 +42,17 @@ fun TransactionDetailDialog(
     val context = LocalContext.current
     var bankName by remember { mutableStateOf(transaction.bankName) }
     var cardNumber by remember { mutableStateOf(transaction.cardNumber) }
-    var isDeposit by remember { mutableStateOf(transaction.isDeposit) }
+    var txType by remember {
+        mutableStateOf(
+            when {
+                transaction.isTransfer -> "TRANSFER"
+                transaction.isDeposit -> "DEPOSIT"
+                else -> "WITHDRAWAL"
+            }
+        )
+    }
+    val isDeposit = txType == "DEPOSIT"
+    val isTransfer = txType == "TRANSFER"
     var amountText by remember { mutableStateOf(transaction.amount.toString()) }
     var balanceText by remember { mutableStateOf(transaction.balance?.toString() ?: "") }
     var shamsiDate by remember { mutableStateOf(transaction.shamsiDate) }
@@ -90,8 +101,23 @@ fun TransactionDetailDialog(
                 // Amount banner preview
                 val previewAmount = NumberFormatUtils.extractCleanNumber(amountText) ?: transaction.amount
                 val previewBalance = NumberFormatUtils.extractCleanNumber(balanceText)
+                val bannerColor = when {
+                    isTransfer -> ColorTransfer
+                    isDeposit -> ColorIncome
+                    else -> ColorExpense
+                }
+                val bannerTitle = when {
+                    isTransfer -> "انتقال بین حساب‌ها (⇄)"
+                    isDeposit -> "واریز به حساب (+)"
+                    else -> "برداشت از حساب (-)"
+                }
+                val bannerPrefix = when {
+                    isTransfer -> "⇄ "
+                    isDeposit -> "+"
+                    else -> "-"
+                }
                 Surface(
-                    color = if (isDeposit) ColorIncome.copy(alpha = 0.12f) else ColorExpense.copy(alpha = 0.12f),
+                    color = bannerColor.copy(alpha = 0.12f),
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -100,18 +126,26 @@ fun TransactionDetailDialog(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = if (isDeposit) "واریز به حساب (+)" else "برداشت از حساب (-)",
+                            text = bannerTitle,
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (isDeposit) ColorIncome else ColorExpense
+                            color = bannerColor
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "${if (isDeposit) "+" else "-"}${NumberFormatUtils.formatWithCommas(previewAmount)} ریال",
+                            text = "$bannerPrefix${NumberFormatUtils.formatWithCommas(previewAmount)} ریال",
                             style = MaterialTheme.typography.headlineSmall.copy(
                                 fontWeight = FontWeight.Bold,
-                                color = if (isDeposit) ColorIncome else ColorExpense
+                                color = bannerColor
                             )
                         )
+                        if (isTransfer) {
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = "در جمع کل درآمد و هزینه لحاظ نمی‌شود",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ColorTransfer
+                            )
+                        }
                         if (previewBalance != null) {
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
@@ -123,36 +157,53 @@ fun TransactionDetailDialog(
                     }
                 }
 
-                // Type Toggle
+                // Type Toggle (Withdrawal / Deposit / Transfer)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     FilterChip(
-                        selected = !isDeposit,
+                        selected = txType == "WITHDRAWAL",
                         onClick = {
-                            isDeposit = false
-                            if (selectedCategory == "درآمد") selectedCategory = "هزینه"
+                            txType = "WITHDRAWAL"
+                            if (selectedCategory == "درآمد" || selectedCategory == "انتقال") {
+                                selectedCategory = "هزینه"
+                            }
                         },
-                        label = { Text("برداشت (-)", fontWeight = FontWeight.Bold) },
+                        label = { Text("برداشت (-)", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = ColorExpense.copy(alpha = 0.15f),
                             selectedLabelColor = ColorExpense
                         ),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f).testTag("edit_tx_type_withdrawal")
                     )
                     FilterChip(
-                        selected = isDeposit,
+                        selected = txType == "DEPOSIT",
                         onClick = {
-                            isDeposit = true
-                            if (selectedCategory == "هزینه" || selectedCategory == "خرید") selectedCategory = "درآمد"
+                            txType = "DEPOSIT"
+                            if (selectedCategory == "هزینه" || selectedCategory == "خرید" || selectedCategory == "انتقال") {
+                                selectedCategory = "درآمد"
+                            }
                         },
-                        label = { Text("واریز (+)", fontWeight = FontWeight.Bold) },
+                        label = { Text("واریز (+)", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = ColorIncome.copy(alpha = 0.15f),
                             selectedLabelColor = ColorIncome
                         ),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f).testTag("edit_tx_type_deposit")
+                    )
+                    FilterChip(
+                        selected = txType == "TRANSFER",
+                        onClick = {
+                            txType = "TRANSFER"
+                            selectedCategory = "انتقال"
+                        },
+                        label = { Text("انتقال (⇄)", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = ColorTransfer.copy(alpha = 0.15f),
+                            selectedLabelColor = ColorTransfer
+                        ),
+                        modifier = Modifier.weight(1f).testTag("edit_tx_type_transfer")
                     )
                 }
 
@@ -268,8 +319,11 @@ fun TransactionDetailDialog(
                                 text = { Text(cat) },
                                 onClick = {
                                     selectedCategory = cat
-                                    if (cat == "درآمد") isDeposit = true
-                                    else if (cat == "هزینه" || cat == "خرید") isDeposit = false
+                                    when (cat) {
+                                        "درآمد" -> txType = "DEPOSIT"
+                                        "انتقال" -> txType = "TRANSFER"
+                                        "هزینه", "خرید" -> if (txType != "TRANSFER") txType = "WITHDRAWAL"
+                                    }
                                     showCategoryDropdown = false
                                 }
                             )
@@ -361,13 +415,13 @@ fun TransactionDetailDialog(
                                 transaction.copy(
                                     bankName = finalBank,
                                     cardNumber = finalCard,
-                                    type = if (isDeposit) "DEPOSIT" else "WITHDRAWAL",
+                                    type = txType,
                                     amount = finalAmount,
                                     balance = finalBalance,
                                     shamsiDate = normalizedDate,
                                     timeString = finalTime,
                                     timestamp = updatedTimestamp,
-                                    category = selectedCategory,
+                                    category = if (txType == "TRANSFER") "انتقال" else selectedCategory,
                                     description = description.trim()
                                 )
                             )

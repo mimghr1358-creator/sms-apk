@@ -15,6 +15,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
@@ -43,9 +45,12 @@ fun CardsAndSettingsScreen(
     val isAutoSmsEnabled by viewModel.isAutoSmsEnabled.collectAsState()
     val isSyncingSms by viewModel.isSyncingSms.collectAsState()
     val githubRepo by viewModel.githubRepo.collectAsState()
+    val githubToken by viewModel.githubToken.collectAsState()
     val updateState by viewModel.updateState.collectAsState()
 
     var repoInput by remember(githubRepo) { mutableStateOf(githubRepo) }
+    var tokenInput by remember(githubToken) { mutableStateOf(githubToken) }
+    var showTokenText by remember { mutableStateOf(false) }
     var showAddKeywordDialog by remember { mutableStateOf(false) }
     var selectedCategoryForRule by remember { mutableStateOf("خرید") }
     var newKeywordText by remember { mutableStateOf("") }
@@ -103,11 +108,40 @@ fun CardsAndSettingsScreen(
                     OutlinedTextField(
                         value = repoInput,
                         onValueChange = { repoInput = it },
-                        label = { Text("آدرس مخزن عمومی گیتهاب (owner/repo)") },
+                        label = { Text("آدرس مخزن گیتهاب (owner/repo)") },
                         placeholder = { Text("مثال: username/bank-sms-app") },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth().testTag("github_repo_input")
+                    )
+
+                    OutlinedTextField(
+                        value = tokenInput,
+                        onValueChange = { tokenInput = it },
+                        label = { Text("توکن گیتهاب (اختیاری - فقط برای مخزن خصوصی)") },
+                        placeholder = { Text("ghp_... یا github_pat_...") },
+                        singleLine = true,
+                        visualTransformation = if (showTokenText) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (tokenInput.isNotEmpty()) {
+                                    IconButton(onClick = { tokenInput = "" }) {
+                                        Icon(
+                                            imageVector = Icons.Default.Close,
+                                            contentDescription = "پاک کردن توکن"
+                                        )
+                                    }
+                                }
+                                IconButton(onClick = { showTokenText = !showTokenText }) {
+                                    Icon(
+                                        imageVector = if (showTokenText) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                        contentDescription = if (showTokenText) "مخفی کردن توکن" else "نمایش توکن"
+                                    )
+                                }
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("github_token_input")
                     )
 
                     // Update status badge
@@ -248,11 +282,40 @@ fun CardsAndSettingsScreen(
                             )
                         }
                         is AppUpdateState.Error -> {
-                            Text(
-                                text = state.message,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error
-                            )
+                            Surface(
+                                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = state.message,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            val releasesUrl = com.example.data.update.GitHubUpdateManager.buildReleasesPageUrl(
+                                                repoInput.ifBlank { githubRepo }
+                                            )
+                                            viewModel.openUpdateDownload(context, releasesUrl)
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        modifier = Modifier.testTag("open_github_releases_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.OpenInBrowser,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("باز کردن صفحه انتشارها در گیتهاب", fontSize = 11.sp)
+                                    }
+                                }
+                            }
                         }
                         is AppUpdateState.RepoNotConfigured -> {
                             Text(
@@ -269,13 +332,13 @@ fun CardsAndSettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OutlinedButton(
-                            onClick = { viewModel.saveGitHubRepo(context, repoInput) },
+                            onClick = { viewModel.saveGitHubSettings(context, repoInput, tokenInput) },
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.weight(1f).testTag("save_github_repo_button")
                         ) {
                             Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("ذخیره مخزن", fontSize = 12.sp)
+                            Text("ذخیره تنظیمات", fontSize = 12.sp)
                         }
                         Button(
                             onClick = { viewModel.checkForGitHubUpdate(silent = false) },
@@ -290,7 +353,7 @@ fun CardsAndSettingsScreen(
                     }
 
                     Text(
-                        text = "نسخه‌های جدید گیتهاب با امضای ثابت و شماره بیلد صعودی ساخته می‌شوند تا مستقیم روی برنامه نصب شوند و تراکنش‌های شما حفظ گردند.",
+                        text = "اگر مخزن شما عمومی (Public) باشد نیازی به توکن نیست. در صورت خصوصی (Private) بودن مخزن، می‌توانید مخزن را Public کنید یا یک توکن با دسترسی Contents (Read-only) وارد نمایید.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

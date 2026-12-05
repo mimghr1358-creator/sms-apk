@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.provider.Telephony
 import androidx.core.content.ContextCompat
 import com.example.data.db.AppDatabase
+import com.example.data.db.InternalTransferDetector
 import com.example.data.model.BankCard
 import com.example.data.model.ParsedSmsResult
 import com.example.data.model.Transaction
@@ -111,7 +112,7 @@ object SmsImportManager {
 
             val sameCoreFields = existing.bankName == candidate.bankName &&
                 NumberFormatUtils.toEnglishDigits(existing.cardNumber).trim() == cleanCard &&
-                existing.type == candidate.type &&
+                (existing.type == candidate.type || existing.isTransfer) &&
                 existing.amount == candidate.amountRials &&
                 existing.shamsiDate == candidate.shamsiDate &&
                 existing.timeString == candidate.timeString
@@ -160,6 +161,7 @@ object SmsImportManager {
         )
         db.transactionDao().insert(tx)
         syncCardBalanceSafely(db, tx.bankName, tx.cardNumber, tx.balance, tx.timestamp)
+        InternalTransferDetector.detectAndMarkTransfersInDb(db)
         return true
     }
 
@@ -248,6 +250,7 @@ object SmsImportManager {
             sortedBatch.forEach { tx ->
                 syncCardBalanceSafely(db, tx.bankName, tx.cardNumber, tx.balance, tx.timestamp)
             }
+            InternalTransferDetector.detectAndMarkTransfersInDb(db)
         }
 
         return SmsSyncSummary(

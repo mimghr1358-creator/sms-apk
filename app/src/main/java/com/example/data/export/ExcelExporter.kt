@@ -29,7 +29,11 @@ object ExcelExporter {
             val time = escapeCsv(t.timeString)
             val bank = escapeCsv(t.bankName)
             val card = escapeCsv(t.cardNumber)
-            val type = if (t.isDeposit) "واریز (درآمد)" else "برداشت (هزینه)"
+            val type = when {
+                t.isTransfer -> "انتقال بین حساب‌ها"
+                t.isDeposit -> "واریز (درآمد)"
+                else -> "برداشت (هزینه)"
+            }
             val amount = t.amount
             val category = escapeCsv(t.category)
             val balance = t.balance?.toString() ?: "-"

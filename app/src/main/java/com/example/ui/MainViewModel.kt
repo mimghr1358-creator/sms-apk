@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.db.AppDatabase
 import com.example.data.db.FinancialRecalculator
+import com.example.data.db.InternalTransferDetector
 import com.example.data.db.RialCurrencyMigrator
 import com.example.data.export.ExcelExporter
 import com.example.data.model.*
@@ -64,20 +65,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
 
     val summaryMonthExpense: StateFlow<Long> = summaryMonthTransactions.map { list ->
-        list.filter { !it.isDeposit }.sumOf { it.amount.coerceAtLeast(0L) }
+        list.filter { it.isWithdrawal }.sumOf { it.amount.coerceAtLeast(0L) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
 
     fun selectSummaryMonth(month: JalaliCalendar.ShamsiYearMonth?) {
         selectedSummaryMonth.value = month
     }
 
-    // Canonical all-time totals strictly in Rials (single source of truth)
+    // Canonical all-time totals strictly in Rials (single source of truth; excludes inter-account TRANSFER)
     val totalIncome: StateFlow<Long> = allTransactions.map { list ->
         list.filter { it.isDeposit }.sumOf { it.amount.coerceAtLeast(0L) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
 
     val totalExpense: StateFlow<Long> = allTransactions.map { list ->
-        list.filter { !it.isDeposit }.sumOf { it.amount.coerceAtLeast(0L) }
+        list.filter { it.isWithdrawal }.sumOf { it.amount.coerceAtLeast(0L) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
 
     val allRules: StateFlow<List<CategoryRule>> = ruleDao.getAllRules()
@@ -108,6 +109,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // GitHub Update Checker states
     val githubRepo = MutableStateFlow(GitHubUpdateManager.getConfiguredRepo(application))
+    val githubToken = MutableStateFlow(GitHubUpdateManager.getConfiguredToken(application))
     val installedSigningSha256: String? = GitHubUpdateManager.getInstalledSigningSha256(application)
     val updateState = MutableStateFlow<AppUpdateState>(AppUpdateState.Idle)
     val isUpdateBannerDismissed = MutableStateFlow(false)
@@ -190,7 +192,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
 
     val filteredExpense: StateFlow<Long> = filteredTransactions.map { list ->
-        list.filter { !it.isDeposit }.sumOf { it.amount.coerceAtLeast(0L) }
+        list.filter { it.isWithdrawal }.sumOf { it.amount.coerceAtLeast(0L) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
 
     private fun computeBankSummaries(txList: List<Transaction>, cards: List<BankCard>): List<BankSummary> {
@@ -204,7 +206,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             BankSummary(
                 bankName = bank,
                 totalIncome = bankTxs.filter { it.isDeposit }.sumOf { it.amount.coerceAtLeast(0L) },
-                totalExpense = bankTxs.filter { !it.isDeposit }.sumOf { it.amount.coerceAtLeast(0L) },
+                totalExpense = bankTxs.filter { it.isWithdrawal }.sumOf { it.amount.coerceAtLeast(0L) },
                 totalBalance = bankCards.sumOf { it.currentBalance.coerceAtLeast(0L) },
                 accountCount = bankCards.size,
                 transactionCount = bankTxs.size
@@ -228,9 +230,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         computeBankSummaries(txList, cards)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    // Category Breakdown summaries for Charts
+    // Category Breakdown summaries for Charts (expenses only, excludes inter-account TRANSFER)
     val categorySummaries: StateFlow<List<CategorySummary>> = filteredTransactions.map { list ->
-        val expenseList = list.filter { !it.isDeposit }
+        val expenseList = list.filter { it.isWithdrawal }
         val totalExp = expenseList.sumOf { it.amount.coerceAtLeast(0L) }.coerceAtLeast(1L)
 
         val groups = expenseList.groupBy { it.category }
@@ -291,7 +293,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
 
     val reportExpense: StateFlow<Long> = reportTransactions.map { list ->
-        list.filter { !it.isDeposit }.sumOf { it.amount.coerceAtLeast(0L) }
+        list.filter { it.isWithdrawal }.sumOf { it.amount.coerceAtLeast(0L) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
 
     val reportHourlyBuckets: StateFlow<List<HourlyFinancialBucket>> = reportTransactions.map { list ->
@@ -310,7 +312,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val reportCategorySummaries: StateFlow<List<CategorySummary>> = reportTransactions.map { list ->
-        val expenseList = list.filter { !it.isDeposit }
+        val expenseList = list.filter { it.isWithdrawal }
         val totalExp = expenseList.sumOf { it.amount.coerceAtLeast(0L) }.coerceAtLeast(1L)
 
         val groups = expenseList.groupBy { it.category }
@@ -380,6 +382,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             // Update or create card with current balance (in Rials)
             syncCardBalance(result.bankName.trim(), result.cardNumber.trim(), result.balanceRials, result.timestamp)
+            val detectedPairs = InternalTransferDetector.detectAndMarkTransfersInDb(db)
 
             val templateSmsIsRial = !result.isTomanConverted
             if (saveAsTemplate && result.rawSms.isNotBlank()) {
@@ -409,6 +412,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 _userMessage.emit("تراکنش، مانده حساب و قالب ${result.bankName} ذخیره شدند")
+            } else if (detectedPairs > 0) {
+                _userMessage.emit("تراکنش به عنوان «انتقال بین حساب‌ها» شناسایی و ثبت شد")
             } else {
                 _userMessage.emit("تراکنش و مانده حساب با موفقیت ثبت شد")
             }
@@ -473,8 +478,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             // Update or create card with current balance (in Rials)
             syncCardBalance(result.bankName.trim(), result.cardNumber.trim(), result.balanceRials, result.timestamp)
+            val detectedPairs = InternalTransferDetector.detectAndMarkTransfersInDb(db)
 
-            _userMessage.emit("تراکنش و مانده حساب با موفقیت به ریال ثبت شد")
+            if (detectedPairs > 0) {
+                _userMessage.emit("انتقال همزمان بین حساب‌ها شناسایی و به عنوان «انتقال» ثبت شد")
+            } else {
+                _userMessage.emit("تراکنش و مانده حساب با موفقیت به ریال ثبت شد")
+            }
             smsInput.value = ""
             parsedResults.value = emptyList()
         }
@@ -525,12 +535,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             uniqueItems.sortedBy { it.timestamp }.forEach { res ->
                 syncCardBalance(res.bankName.trim(), res.cardNumber.trim(), res.balanceRials, res.timestamp)
             }
+            val detectedPairs = InternalTransferDetector.detectAndMarkTransfersInDb(db)
 
             val skipped = validItems.size - transactionsToInsert.size
+            val transferSuffix = if (detectedPairs > 0) {
+                " (${NumberFormatUtils.toPersianDigits(detectedPairs.toString())} انتقال بین حساب‌ها)"
+            } else ""
             val msg = if (skipped > 0) {
-                "${transactionsToInsert.size} تراکنش جدید ثبت شد ($skipped مورد تکراری نادیده گرفته شد)"
+                "${transactionsToInsert.size} تراکنش جدید ثبت شد ($skipped مورد تکراری نادیده گرفته شد)$transferSuffix"
             } else {
-                "${transactionsToInsert.size} تراکنش و مانده‌های حساب به ریال ثبت شدند"
+                "${transactionsToInsert.size} تراکنش و مانده‌های حساب به ریال ثبت شدند$transferSuffix"
             }
             _userMessage.emit(msg)
             smsInput.value = ""
@@ -637,6 +651,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 if (report.removedDuplicatesCount > 0) {
                     details.add("${NumberFormatUtils.toPersianDigits(report.removedDuplicatesCount.toString())} تکراری حذف شد")
+                }
+                if (report.detectedTransfersCount > 0) {
+                    details.add("${NumberFormatUtils.toPersianDigits(report.detectedTransfersCount.toString())} انتقال بین حساب‌ها")
                 }
 
                 val incomeStr = NumberFormatUtils.formatWithCommas(report.totalIncomeRials)
@@ -785,14 +802,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // GitHub Update Checker Actions
     fun saveGitHubRepo(context: Context, rawInput: String) {
-        val normalized = GitHubUpdateManager.saveConfiguredRepo(context, rawInput)
-        githubRepo.value = normalized
+        saveGitHubSettings(context, rawInput, githubToken.value)
+    }
+
+    fun saveGitHubSettings(context: Context, rawRepoInput: String, rawTokenInput: String) {
+        val normalizedRepo = GitHubUpdateManager.saveConfiguredRepo(context, rawRepoInput)
+        val normalizedToken = GitHubUpdateManager.saveConfiguredToken(context, rawTokenInput)
+        githubRepo.value = normalizedRepo
+        githubToken.value = normalizedToken
         viewModelScope.launch {
-            if (normalized.isBlank()) {
+            if (normalizedRepo.isBlank()) {
                 updateState.value = AppUpdateState.RepoNotConfigured
                 _userMessage.emit("فرمت آدرس مخزن گیتهاب نامعتبر است (مثال: username/repo)")
             } else {
-                _userMessage.emit("مخزن گیتهاب ذخیره شد: $normalized")
+                val tokenStatus = if (normalizedToken.isNotBlank()) " (با توکن دسترسی)" else ""
+                _userMessage.emit("تنظیمات گیتهاب ذخیره شد: $normalizedRepo$tokenStatus")
                 checkForGitHubUpdate(silent = false)
             }
         }
@@ -804,7 +828,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             updateState.value = AppUpdateState.RepoNotConfigured
             if (!silent) {
                 viewModelScope.launch {
-                    _userMessage.emit("ابتدا آدرس مخزن عمومی گیتهاب (owner/repo) را در تنظیمات وارد کنید")
+                    _userMessage.emit("ابتدا آدرس مخزن گیتهاب (owner/repo) را در تنظیمات وارد کنید")
                 }
             }
             return
@@ -816,7 +840,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             updateState.value = AppUpdateState.Checking
             val result = GitHubUpdateManager.checkLatestRelease(
                 repoSlug = repo,
-                installedSigningSha256 = installedSigningSha256
+                installedSigningSha256 = installedSigningSha256,
+                githubToken = githubToken.value
             )
             updateState.value = result
             if (result is AppUpdateState.UpdateAvailable) {
@@ -863,6 +888,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 context = context.applicationContext,
                 downloadUrl = update.downloadUrl,
                 versionName = update.latestVersionName,
+                apiAssetUrl = update.apiAssetUrl,
+                githubToken = githubToken.value,
                 onProgress = { percent, downloaded, total ->
                     updateState.value = AppUpdateState.Downloading(
                         latestVersionName = update.latestVersionName,
