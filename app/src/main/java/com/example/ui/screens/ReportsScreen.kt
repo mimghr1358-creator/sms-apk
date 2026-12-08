@@ -17,11 +17,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.data.model.DateRangeFilter
+import com.example.data.model.Transaction
 import com.example.ui.MainViewModel
 import com.example.ui.components.CategoryDonutChart
+import com.example.ui.components.DailyTotalsBreakdownSection
 import com.example.ui.components.IncomeExpenseBarChart
 import com.example.ui.components.PeriodLargeNumbersSummaryCard
+import com.example.ui.components.TransactionDetailDialog
 import com.example.util.JalaliCalendar
 import com.example.util.NumberFormatUtils
 
@@ -40,11 +44,15 @@ fun ReportsScreen(
     val expense by viewModel.reportExpense.collectAsState()
     val categories by viewModel.reportCategorySummaries.collectAsState()
     val bankSummaries by viewModel.reportBankSummaries.collectAsState()
+    val dailySummaries by viewModel.reportDailySummaries.collectAsState()
     val transactions by viewModel.reportTransactions.collectAsState()
     val isRecalculating by viewModel.isRecalculatingFinancials.collectAsState()
 
-    val todayDisplay = remember { JalaliCalendar.now().toDisplayString() }
+    var selectedTransactionForDetail by remember { mutableStateOf<Transaction?>(null) }
+
+    val todayDisplay = remember { NumberFormatUtils.toPersianDigits(JalaliCalendar.now().toDisplayString()) }
     val todayShamsi = remember { JalaliCalendar.now().format() }
+    val currentMonthDisplay = remember { JalaliCalendar.currentYearMonth().displayTitle }
 
     Column(
         modifier = modifier
@@ -66,14 +74,14 @@ fun ReportsScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "گزارش‌های مالی و نمودارها",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                        text = "گزارش‌های مالی و تفکیک روزانه",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold)
                     )
                     Text(
-                        text = if (selectedDateFilter == DateRangeFilter.TODAY) {
-                            "گزارش روز جاری: $todayDisplay (${NumberFormatUtils.toPersianDigits(todayShamsi)})"
-                        } else {
-                            "بررسی جریان درآمد و هزینه به تفکیک بانک و بازه زمانی"
+                        text = when (selectedDateFilter) {
+                            DateRangeFilter.TODAY -> "گزارش روز جاری: $todayDisplay (${NumberFormatUtils.toPersianDigits(todayShamsi)})"
+                            DateRangeFilter.THIS_MONTH -> "گزارش ماه جاری: $currentMonthDisplay — تفکیک روزبه‌روز"
+                            else -> "بررسی جریان درآمد و هزینه به تفکیک روز و بانک (${selectedDateFilter.title})"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -104,10 +112,10 @@ fun ReportsScreen(
                 }
             }
 
-            // Date Range Selection Chips (TODAY is first and default)
+            // Date Range Selection Chips (THIS_MONTH is default for immediate daily breakdown)
             Text(
-                text = "انتخاب بازه تاریخی (پیش‌فرض امروز):",
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
+                text = "انتخاب بازه تاریخی (پیش‌فرض ماه جاری):",
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
             )
             Row(
                 modifier = Modifier
@@ -193,16 +201,29 @@ fun ReportsScreen(
                 income = income,
                 expense = expense,
                 transactionCount = transactions.size,
-                title = if (selectedDateFilter == DateRangeFilter.TODAY) {
-                    "آمار درآمد و هزینه امروز"
-                } else {
-                    "آمار درآمد و هزینه (${selectedDateFilter.title})"
+                title = when (selectedDateFilter) {
+                    DateRangeFilter.TODAY -> "آمار درآمد و هزینه امروز"
+                    DateRangeFilter.THIS_MONTH -> "آمار درآمد و هزینه $currentMonthDisplay"
+                    else -> "آمار درآمد و هزینه (${selectedDateFilter.title})"
                 },
-                subtitle = if (selectedDateFilter == DateRangeFilter.TODAY) {
-                    "$todayDisplay (${NumberFormatUtils.toPersianDigits(todayShamsi)})"
-                } else {
-                    "بازه انتخابی: ${selectedDateFilter.title}"
+                subtitle = when (selectedDateFilter) {
+                    DateRangeFilter.TODAY -> "$todayDisplay (${NumberFormatUtils.toPersianDigits(todayShamsi)})"
+                    DateRangeFilter.THIS_MONTH -> "بازه انتخابی: ماه جاری ($currentMonthDisplay)"
+                    else -> "بازه انتخابی: ${selectedDateFilter.title}"
                 }
+            )
+
+            // Day-by-Day Financial Totals Breakdown ("جمع مبلغ روزانه به تفکیک روز")
+            DailyTotalsBreakdownSection(
+                dailySummaries = dailySummaries,
+                todayShamsi = todayShamsi,
+                periodTitle = if (selectedDateFilter == DateRangeFilter.THIS_MONTH) {
+                    currentMonthDisplay
+                } else {
+                    selectedDateFilter.title
+                },
+                onTransactionClick = { tx -> selectedTransactionForDetail = tx },
+                onTransactionDelete = { id -> viewModel.deleteTransaction(id) }
             )
 
             if (selectedDateFilter != DateRangeFilter.TODAY) {
@@ -226,17 +247,17 @@ fun ReportsScreen(
                     ) {
                         Text(
                             text = "عملکرد مالی و موجودی به تفکیک نام بانک",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold)
                         )
                         bankSummaries.forEachIndexed { index, summary ->
                             Surface(
                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -245,12 +266,12 @@ fun ReportsScreen(
                                     ) {
                                         Text(
                                             text = summary.bankName,
-                                            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
                                             color = MaterialTheme.colorScheme.primary
                                         )
                                         Text(
                                             text = "${NumberFormatUtils.toPersianDigits(summary.accountCount.toString())} حساب | ${NumberFormatUtils.toPersianDigits(summary.transactionCount.toString())} تراکنش",
-                                            style = MaterialTheme.typography.labelSmall,
+                                            style = MaterialTheme.typography.labelMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
@@ -260,12 +281,15 @@ fun ReportsScreen(
                                     ) {
                                         Text(
                                             text = "موجودی فعلی:",
-                                            style = MaterialTheme.typography.bodySmall,
+                                            style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                         Text(
                                             text = "${NumberFormatUtils.formatWithCommas(summary.totalBalance)} ریال",
-                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold)
+                                            style = MaterialTheme.typography.titleSmall.copy(
+                                                fontWeight = FontWeight.ExtraBold,
+                                                fontSize = 17.sp
+                                            )
                                         )
                                     }
                                     Row(
@@ -274,12 +298,12 @@ fun ReportsScreen(
                                     ) {
                                         Text(
                                             text = "واریز: +${NumberFormatUtils.formatWithCommas(summary.totalIncome)} ریال",
-                                            style = MaterialTheme.typography.labelMedium,
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                             color = com.example.ui.theme.ColorIncome
                                         )
                                         Text(
                                             text = "برداشت: -${NumberFormatUtils.formatWithCommas(summary.totalExpense)} ریال",
-                                            style = MaterialTheme.typography.labelMedium,
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                             color = com.example.ui.theme.ColorExpense
                                         )
                                     }
@@ -347,5 +371,14 @@ fun ReportsScreen(
                 }
             }
         }
+    }
+
+    selectedTransactionForDetail?.let { tx ->
+        TransactionDetailDialog(
+            transaction = tx,
+            onDismiss = { selectedTransactionForDetail = null },
+            onSaveUpdate = { updated -> viewModel.updateTransaction(updated) },
+            onDelete = { id -> viewModel.deleteTransaction(id) }
+        )
     }
 }

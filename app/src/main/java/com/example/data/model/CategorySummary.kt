@@ -132,3 +132,83 @@ enum class DateRangeFilter(val title: String) {
     ALL("همه"),
     CUSTOM("بازه دلخواه")
 }
+
+data class DailyFinancialSummary(
+    val shamsiDate: String,
+    val displayDate: String,
+    val income: Long,
+    val expense: Long,
+    val transferTotal: Long = 0L,
+    val transferCount: Int = 0,
+    val transactions: List<Transaction>
+) {
+    val net: Long
+        get() = income - expense
+
+    val transactionCount: Int
+        get() = transactions.size
+}
+
+object DailyReportAggregator {
+
+    fun resolveCanonicalShamsiDate(tx: Transaction): String {
+        val normalized = com.example.util.JalaliCalendar.normalizeShamsiDate(tx.shamsiDate)
+        if (normalized != null) return normalized
+        if (tx.timestamp > 0L) {
+            return com.example.util.JalaliCalendar.fromTimestamp(tx.timestamp).format()
+        }
+        return com.example.util.JalaliCalendar.now().format()
+    }
+
+    fun formatDisplayDate(canonicalShamsi: String): String {
+        val parts = canonicalShamsi.split("/")
+        if (parts.size == 3) {
+            val y = parts[0].toIntOrNull()
+            val m = parts[1].toIntOrNull()
+            val d = parts[2].toIntOrNull()
+            if (y != null && m != null && d != null && m in 1..12 && d in 1..31) {
+                val raw = com.example.util.JalaliCalendar.JalaliDate(y, m, d).toDisplayString()
+                return com.example.util.NumberFormatUtils.toPersianDigits(raw)
+            }
+        }
+        return com.example.util.NumberFormatUtils.toPersianDigits(canonicalShamsi)
+    }
+
+    /**
+     * Groups transactions by canonical Shamsi date (newest day first), computing daily income
+     * (deposits), expense (withdrawals), net balance, and separate transfer count/amount.
+     */
+    fun buildDailySummaries(transactions: List<Transaction>): List<DailyFinancialSummary> {
+        if (transactions.isEmpty()) return emptyList()
+
+        return transactions
+            .groupBy { resolveCanonicalShamsiDate(it) }
+            .entries
+            .sortedByDescending { it.key }
+            .map { (shamsiKey, dayTxs) ->
+                val sortedTxs = dayTxs.sortedWith(
+                    compareByDescending<Transaction> { it.timestamp }
+                        .thenByDescending { com.example.util.NumberFormatUtils.toEnglishDigits(it.timeString) }
+                )
+                val dayIncome = sortedTxs
+                    .filter { it.isDeposit }
+                    .sumOf { it.amount.coerceAtLeast(0L) }
+                val dayExpense = sortedTxs
+                    .filter { it.isWithdrawal }
+                    .sumOf { it.amount.coerceAtLeast(0L) }
+                val transfers = sortedTxs.filter { it.isTransfer }
+                val dayTransferTotal = transfers.sumOf { it.amount.coerceAtLeast(0L) }
+
+                DailyFinancialSummary(
+                    shamsiDate = shamsiKey,
+                    displayDate = formatDisplayDate(shamsiKey),
+                    income = dayIncome,
+                    expense = dayExpense,
+                    transferTotal = dayTransferTotal,
+                    transferCount = transfers.size,
+                    transactions = sortedTxs
+                )
+            }
+    }
+}
+

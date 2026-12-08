@@ -1329,7 +1329,73 @@ class ExampleUnitTest {
             update.apiAssetUrl
         )
     }
+
+    @Test
+    fun testDailyReportAggregatorGroupsByShamsiDateAndExcludesTransfers() {
+        val tsDay5Morning = JalaliCalendar.parseShamsiToTimestamp("1405/09/05", "09:15")!!
+        val tsDay5Noon = JalaliCalendar.parseShamsiToTimestamp("1405/09/05", "12:30")!!
+        val tsDay5Evening = JalaliCalendar.parseShamsiToTimestamp("1405/09/05", "19:45")!!
+        val tsDay4Afternoon = JalaliCalendar.parseShamsiToTimestamp("1405/09/04", "16:20")!!
+
+        val txs = listOf(
+            // Day 4 expense
+            Transaction(
+                id = 501L, bankName = "بانک رفاه", cardNumber = "391778596",
+                type = "WITHDRAWAL", amount = 10_000_000L, balance = 28_172_627L,
+                category = "خرید", description = "خرید", timestamp = tsDay4Afternoon,
+                shamsiDate = "1405/9/4", timeString = "16:20", rawSms = ""
+            ),
+            // Day 5 income (Persian digits in shamsiDate should merge into canonical 1405/09/05)
+            Transaction(
+                id = 502L, bankName = "بانک رفاه", cardNumber = "70832304",
+                type = "DEPOSIT", amount = 2_935_000L, balance = 417_455_899L,
+                category = "درآمد", description = "واریز پایا", timestamp = tsDay5Morning,
+                shamsiDate = "۱۴۰۵/۰۹/۰۵", timeString = "09:15", rawSms = ""
+            ),
+            // Day 5 expense (unpadded English digits 1405/9/5 -> merges with 1405/09/05)
+            Transaction(
+                id = 503L, bankName = "بانک ملت", cardNumber = "1256573706",
+                type = "WITHDRAWAL", amount = 935_000L, balance = 10_000_000L,
+                category = "خرید", description = "خرید سوپرمارکت", timestamp = tsDay5Evening,
+                shamsiDate = "1405/9/5", timeString = "19:45", rawSms = ""
+            ),
+            // Day 5 internal transfer -> excluded from income & expense, counted in transferCount/Total
+            Transaction(
+                id = 504L, bankName = "بانک رفاه", cardNumber = "70832304",
+                type = "TRANSFER", amount = 5_007_200L, balance = 412_448_699L,
+                category = "انتقال", description = "انتقال به بانک ملت", timestamp = tsDay5Noon,
+                shamsiDate = "1405/09/05", timeString = "12:30", rawSms = ""
+            )
+        )
+
+        val daily = com.example.data.model.DailyReportAggregator.buildDailySummaries(txs)
+        assertEquals(2, daily.size)
+
+        // Newest day first: 1405/09/05
+        val day5 = daily[0]
+        assertEquals("1405/09/05", day5.shamsiDate)
+        assertEquals("۵ آذر ۱۴۰۵", day5.displayDate)
+        assertEquals(2_935_000L, day5.income)
+        assertEquals(935_000L, day5.expense)
+        assertEquals(2_000_000L, day5.net)
+        assertEquals(1, day5.transferCount)
+        assertEquals(5_007_200L, day5.transferTotal)
+        assertEquals(3, day5.transactionCount)
+        // Transactions inside day sorted newest first
+        assertEquals(listOf(503L, 504L, 502L), day5.transactions.map { it.id })
+
+        // Older day: 1405/09/04
+        val day4 = daily[1]
+        assertEquals("1405/09/04", day4.shamsiDate)
+        assertEquals("۴ آذر ۱۴۰۵", day4.displayDate)
+        assertEquals(0L, day4.income)
+        assertEquals(10_000_000L, day4.expense)
+        assertEquals(-10_000_000L, day4.net)
+        assertEquals(0, day4.transferCount)
+        assertEquals(1, day4.transactionCount)
+    }
 }
+
 
 
 

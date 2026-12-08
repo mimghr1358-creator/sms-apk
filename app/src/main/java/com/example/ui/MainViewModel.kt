@@ -87,9 +87,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val allTemplates: StateFlow<List<BankSmsTemplate>> = templateDao.getAllTemplates()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    // Filters (Transactions defaults to ALL; Reports defaults to TODAY)
+    // Filters (Transactions defaults to ALL; Reports defaults to THIS_MONTH for daily breakdown)
     val selectedDateFilter = MutableStateFlow(DateRangeFilter.ALL)
-    val selectedReportDateFilter = MutableStateFlow(DateRangeFilter.TODAY)
+    val selectedReportDateFilter = MutableStateFlow(DateRangeFilter.THIS_MONTH)
     val selectedCategoryFilter = MutableStateFlow<String?>(null)
     val selectedBankFilter = MutableStateFlow<String?>(null)
     val selectedCardFilter = MutableStateFlow<String?>(null)
@@ -266,7 +266,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         TodayChartAggregator.buildTodaySummary(emptyList())
     )
 
-    // Dedicated Reports screen streams (defaults to TODAY)
+    // Dedicated Reports screen streams (defaults to THIS_MONTH)
     val reportTransactions: StateFlow<List<Transaction>> = combine(
         allTransactions,
         selectedReportDateFilter,
@@ -275,12 +275,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) { txList, dateFilter, bankFilter, cardFilter ->
         val (startTime, endTime) = computeTimeRange(dateFilter)
         val todayShamsi = JalaliCalendar.now().format()
+        val currentMonth = JalaliCalendar.currentYearMonth()
 
         txList.filter { t ->
-            val matchesTime = if (dateFilter == DateRangeFilter.TODAY) {
-                TodayChartAggregator.isTransactionOnDate(t, todayShamsi, startTime, endTime)
-            } else {
-                t.timestamp in startTime..endTime
+            val matchesTime = when (dateFilter) {
+                DateRangeFilter.TODAY -> TodayChartAggregator.isTransactionOnDate(t, todayShamsi, startTime, endTime)
+                DateRangeFilter.THIS_MONTH -> currentMonth.matches(t.shamsiDate, t.timestamp)
+                else -> t.timestamp in startTime..endTime
             }
             val matchesBank = bankFilter == null || t.bankName == bankFilter
             val matchesCard = cardFilter == null || t.cardNumber == cardFilter
@@ -295,6 +296,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val reportExpense: StateFlow<Long> = reportTransactions.map { list ->
         list.filter { it.isWithdrawal }.sumOf { it.amount.coerceAtLeast(0L) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
+
+    val reportDailySummaries: StateFlow<List<DailyFinancialSummary>> = reportTransactions.map { list ->
+        DailyReportAggregator.buildDailySummaries(list)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val reportHourlyBuckets: StateFlow<List<HourlyFinancialBucket>> = reportTransactions.map { list ->
         TodayChartAggregator.buildHourlyBuckets(list)
