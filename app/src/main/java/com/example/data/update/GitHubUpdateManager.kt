@@ -190,7 +190,7 @@ object GitHubUpdateManager {
 
     fun parseRemoteSigningSha256(body: String?): String? {
         if (body.isNullOrBlank()) return null
-        val match = Regex("(?i)signing\\s*sha-?256\\**\\s*[:=]\\s*[`*]*([0-9A-Fa-f:]{64,95})").find(body)
+        val match = Regex("(?i)signing\\s*sha-?256[*`]*\\s*[:=]\\s*[*`]*([0-9A-Fa-f:]{64,95})").find(body)
             ?: return null
         return normalizeSha256(match.groupValues[1])
     }
@@ -226,7 +226,7 @@ object GitHubUpdateManager {
         val combinedText = listOfNotNull(body, releaseName, tagName).joinToString("\n")
 
         // 1. Explicit "Version Code: 1051" or "**Version Code**: 1051"
-        val explicitCode = Regex("(?i)version\\s*code\\**\\s*[:=]\\s*[`*]*(\\d+)").find(combinedText)
+        val explicitCode = Regex("(?i)version\\s*code[*`]*\\s*[:=]\\s*[*`]*(\\d+)").find(combinedText)
         if (explicitCode != null) {
             return explicitCode.groupValues[1].toIntOrNull()
         }
@@ -250,7 +250,7 @@ object GitHubUpdateManager {
         }
 
         // 4. "Build #<run>" or "Run Number: <run>"
-        val buildNum = Regex("(?i)(?:build\\s*#|run\\s*number\\**\\s*[:=]\\s*[`*]*)(\\d+)").find(combinedText)
+        val buildNum = Regex("(?i)(?:build\\s*#|run\\s*number[*`]*\\s*[:=]\\s*[*`]*)(\\d+)").find(combinedText)
         if (buildNum != null) {
             val run = buildNum.groupValues[1].toIntOrNull()
             if (run != null && run > 0) return 100 + run
