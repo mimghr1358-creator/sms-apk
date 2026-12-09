@@ -8,15 +8,12 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import com.example.BuildConfig
-import com.squareup.moshi.Json
-import com.squareup.moshi.JsonClass
-import com.squareup.moshi.Moshi
-import com.squareup.moshi.Types
-import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import com.squareup.moshi.JsonReader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okio.Buffer
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
@@ -60,24 +57,22 @@ sealed class AppUpdateState {
     data class Error(val message: String) : AppUpdateState()
 }
 
-@JsonClass(generateAdapter = true)
 data class GitHubReleaseDto(
-    @Json(name = "tag_name") val tagName: String = "",
-    @Json(name = "name") val name: String? = null,
-    @Json(name = "body") val body: String? = null,
-    @Json(name = "html_url") val htmlUrl: String = "",
-    @Json(name = "draft") val draft: Boolean = false,
-    @Json(name = "prerelease") val prerelease: Boolean = false,
-    @Json(name = "assets") val assets: List<GitHubAssetDto> = emptyList()
+    val tagName: String = "",
+    val name: String? = null,
+    val body: String? = null,
+    val htmlUrl: String = "",
+    val draft: Boolean = false,
+    val prerelease: Boolean = false,
+    val assets: List<GitHubAssetDto> = emptyList()
 )
 
-@JsonClass(generateAdapter = true)
 data class GitHubAssetDto(
-    @Json(name = "name") val name: String = "",
-    @Json(name = "url") val apiUrl: String = "",
-    @Json(name = "browser_download_url") val browserDownloadUrl: String = "",
-    @Json(name = "size") val size: Long = -1L,
-    @Json(name = "state") val state: String = "uploaded"
+    val name: String = "",
+    val apiUrl: String = "",
+    val browserDownloadUrl: String = "",
+    val size: Long = -1L,
+    val state: String = "uploaded"
 )
 
 object GitHubUpdateManager {
@@ -100,12 +95,6 @@ object GitHubUpdateManager {
             .readTimeout(60, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
-            .build()
-    }
-
-    private val moshi: Moshi by lazy {
-        Moshi.Builder()
-            .addLast(KotlinJsonAdapterFactory())
             .build()
     }
 
@@ -350,16 +339,174 @@ object GitHubUpdateManager {
         }
     }
 
+    private fun readLenientString(reader: JsonReader): String? {
+        return when (reader.peek()) {
+            JsonReader.Token.NULL -> {
+                reader.nextNull<Unit>()
+                null
+            }
+            JsonReader.Token.STRING -> reader.nextString()
+            JsonReader.Token.NUMBER -> reader.nextString()
+            JsonReader.Token.BOOLEAN -> reader.nextBoolean().toString()
+            else -> {
+                reader.skipValue()
+                null
+            }
+        }
+    }
+
+    private fun readLenientBoolean(reader: JsonReader, default: Boolean = false): Boolean {
+        return when (reader.peek()) {
+            JsonReader.Token.BOOLEAN -> reader.nextBoolean()
+            JsonReader.Token.STRING -> reader.nextString().equals("true", ignoreCase = true)
+            JsonReader.Token.NULL -> {
+                reader.nextNull<Unit>()
+                default
+            }
+            else -> {
+                reader.skipValue()
+                default
+            }
+        }
+    }
+
+    private fun readLenientLong(reader: JsonReader, default: Long = -1L): Long {
+        return when (reader.peek()) {
+            JsonReader.Token.NUMBER -> {
+                try {
+                    reader.nextLong()
+                } catch (_: Exception) {
+                    reader.nextDouble().toLong()
+                }
+            }
+            JsonReader.Token.STRING -> reader.nextString().trim().toLongOrNull() ?: default
+            JsonReader.Token.NULL -> {
+                reader.nextNull<Unit>()
+                default
+            }
+            else -> {
+                reader.skipValue()
+                default
+            }
+        }
+    }
+
+    private fun readAssetObject(reader: JsonReader): GitHubAssetDto {
+        var name = ""
+        var apiUrl = ""
+        var browserDownloadUrl = ""
+        var size = -1L
+        var state = "uploaded"
+
+        reader.beginObject()
+        while (reader.hasNext()) {
+            when (reader.nextName()) {
+                "name" -> name = readLenientString(reader).orEmpty()
+                "url" -> apiUrl = readLenientString(reader).orEmpty()
+                "browser_download_url" -> browserDownloadUrl = readLenientString(reader).orEmpty()
+                "size" -> size = readLenientLong(reader, -1L)
+                "state" -> state = readLenientString(reader)?.ifBlank { "uploaded" } ?: "uploaded"
+                else -> reader.skipValue()
+            }
+        }
+        reader.endObject()
+
+        return GitHubAssetDto(
+            name = name,
+            apiUrl = apiUrl,
+            browserDownloadUrl = browserDownloadUrl,
+            size = size,
+            state = state
+        )
+    }
+
+    private fun readReleaseObject(reader: JsonReader): GitHubReleaseDto {
+        var tagName = ""
+        var name: String? = null
+        var body: String? = null
+        var htmlUrl = ""
+        var draft = false
+        var prerelease = false
+        val assets = mutableListOf<GitHubAssetDto>()
+
+        reader.beginObject()
+        while (reader.hasNext()) {
+            when (reader.nextName()) {
+                "tag_name" -> tagName = readLenientString(reader).orEmpty()
+                "name" -> name = readLenientString(reader)
+                "body" -> body = readLenientString(reader)
+                "html_url" -> htmlUrl = readLenientString(reader).orEmpty()
+                "draft" -> draft = readLenientBoolean(reader, false)
+                "prerelease" -> prerelease = readLenientBoolean(reader, false)
+                "assets" -> {
+                    if (reader.peek() == JsonReader.Token.BEGIN_ARRAY) {
+                        reader.beginArray()
+                        while (reader.hasNext()) {
+                            if (reader.peek() == JsonReader.Token.BEGIN_OBJECT) {
+                                assets.add(readAssetObject(reader))
+                            } else {
+                                reader.skipValue()
+                            }
+                        }
+                        reader.endArray()
+                    } else {
+                        reader.skipValue()
+                    }
+                }
+                else -> reader.skipValue()
+            }
+        }
+        reader.endObject()
+
+        return GitHubReleaseDto(
+            tagName = tagName,
+            name = name,
+            body = body,
+            htmlUrl = htmlUrl,
+            draft = draft,
+            prerelease = prerelease,
+            assets = assets
+        )
+    }
+
+    private fun newLenientJsonReader(rawBody: String): JsonReader {
+        val cleaned = rawBody.trimStart('\uFEFF').trim()
+        return JsonReader.of(Buffer().writeUtf8(cleaned)).apply {
+            isLenient = true
+        }
+    }
+
     fun parseLatestReleaseJson(
         jsonBody: String,
         currentVersionCode: Int = BuildConfig.VERSION_CODE,
         currentVersionName: String = BuildConfig.VERSION_NAME,
         installedSigningSha256: String? = null
     ): AppUpdateState {
+        val cleaned = jsonBody.trimStart('\uFEFF').trim()
+        if (cleaned.isEmpty()) {
+            return AppUpdateState.Error("پاسخ سرور گیتهاب خالی بود؛ لطفاً دوباره تلاش کنید.")
+        }
+        if (cleaned.startsWith("<")) {
+            return AppUpdateState.Error(
+                "پاسخ گیتهاب به صورت JSON دریافت نشد (ممکن است اینترنت یا فیلترشکن پاسخ را تغییر داده باشد)."
+            )
+        }
+        if (cleaned.startsWith("[")) {
+            return parseReleaseListJson(
+                jsonBody = cleaned,
+                currentVersionCode = currentVersionCode,
+                currentVersionName = currentVersionName,
+                installedSigningSha256 = installedSigningSha256
+            ) ?: AppUpdateState.Error("هیچ انتشار (Release) فعالی در پاسخ گیتهاب یافت نشد.")
+        }
         return try {
-            val adapter = moshi.adapter(GitHubReleaseDto::class.java)
-            val release = adapter.fromJson(jsonBody)
-                ?: return AppUpdateState.Error("پاسخ نامعتبر از سرور گیتهاب دریافت شد")
+            val reader = newLenientJsonReader(cleaned)
+            val release = reader.use { r ->
+                if (r.peek() != JsonReader.Token.BEGIN_OBJECT) {
+                    return AppUpdateState.Error("پاسخ نامعتبر از سرور گیتهاب دریافت شد.")
+                }
+                readReleaseObject(r)
+            }
             evaluateReleaseDto(
                 release = release,
                 currentVersionCode = currentVersionCode,
@@ -367,7 +514,7 @@ object GitHubUpdateManager {
                 installedSigningSha256 = installedSigningSha256
             )
         } catch (e: Exception) {
-            AppUpdateState.Error("خطا در پردازش اطلاعات انتشار گیتهاب")
+            AppUpdateState.Error("خطا در پردازش اطلاعات انتشار گیتهاب (${e.javaClass.simpleName})")
         }
     }
 
@@ -381,10 +528,30 @@ object GitHubUpdateManager {
         currentVersionName: String = BuildConfig.VERSION_NAME,
         installedSigningSha256: String? = null
     ): AppUpdateState? {
+        val cleaned = jsonBody.trimStart('\uFEFF').trim()
+        if (cleaned.isEmpty()) return null
+        if (cleaned.startsWith("<")) {
+            return AppUpdateState.Error(
+                "پاسخ گیتهاب به صورت JSON دریافت نشد (ممکن است اینترنت یا فیلترشکن پاسخ را تغییر داده باشد)."
+            )
+        }
         return try {
-            val listType = Types.newParameterizedType(List::class.java, GitHubReleaseDto::class.java)
-            val adapter = moshi.adapter<List<GitHubReleaseDto>>(listType)
-            val releases = adapter.fromJson(jsonBody).orEmpty()
+            val releases = mutableListOf<GitHubReleaseDto>()
+            val reader = newLenientJsonReader(cleaned)
+            reader.use { r ->
+                if (r.peek() != JsonReader.Token.BEGIN_ARRAY) {
+                    return AppUpdateState.Error("پاسخ نامعتبر برای لیست انتشارهای گیتهاب دریافت شد.")
+                }
+                r.beginArray()
+                while (r.hasNext()) {
+                    if (r.peek() == JsonReader.Token.BEGIN_OBJECT) {
+                        releases.add(readReleaseObject(r))
+                    } else {
+                        r.skipValue()
+                    }
+                }
+                r.endArray()
+            }
             val published = releases.filter { !it.draft }
             if (published.isEmpty()) return null
             val chosen = published.firstOrNull { findValidApkAsset(it) != null } ?: published.first()
@@ -395,7 +562,7 @@ object GitHubUpdateManager {
                 installedSigningSha256 = installedSigningSha256
             )
         } catch (e: Exception) {
-            AppUpdateState.Error("خطا در پردازش لیست انتشارهای گیتهاب")
+            AppUpdateState.Error("خطا در پردازش لیست انتشارهای گیتهاب (${e.javaClass.simpleName})")
         }
     }
 

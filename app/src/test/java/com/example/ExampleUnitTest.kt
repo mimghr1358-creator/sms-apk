@@ -1394,7 +1394,57 @@ class ExampleUnitTest {
         assertEquals(0, day4.transferCount)
         assertEquals(1, day4.transactionCount)
     }
+
+    @Test
+    fun testGitHubReleaseLenientParserHandlesRealPayloadNullsBomAndHtml() {
+        val mgr = com.example.data.update.GitHubUpdateManager
+
+        // Realistic GitHub API JSON with UTF-8 BOM, nested author/uploader objects, and explicit null fields
+        val realLikeJson = "\uFEFF" + """
+            {
+              "url": "https://api.github.com/repos/mimghr1358-creator/sms-apk/releases/12345",
+              "html_url": "https://github.com/mimghr1358-creator/sms-apk/releases/tag/v1.3.18",
+              "id": 12345,
+              "author": { "login": "mimghr1358-creator", "id": 1, "site_admin": false },
+              "tag_name": "v1.3.18",
+              "name": null,
+              "draft": false,
+              "prerelease": false,
+              "body": "### بروزرسانی\n- **Version Name**: 1.3.18\n- **Version Code**: 1181",
+              "assets": [
+                {
+                  "url": "https://api.github.com/repos/mimghr1358-creator/sms-apk/releases/assets/555",
+                  "id": 555,
+                  "name": "sms-apk-v1.3.18.apk",
+                  "label": null,
+                  "uploader": { "login": "github-actions[bot]" },
+                  "state": null,
+                  "size": 16123456,
+                  "browser_download_url": "https://github.com/mimghr1358-creator/sms-apk/releases/download/v1.3.18/sms-apk-v1.3.18.apk"
+                }
+              ],
+              "reactions": { "total_count": 0 }
+            }
+        """.trimIndent()
+
+        val result = mgr.parseLatestReleaseJson(
+            jsonBody = realLikeJson,
+            currentVersionCode = 1151,
+            currentVersionName = "1.3.15"
+        )
+        assertTrue(result is com.example.data.update.AppUpdateState.UpdateAvailable)
+        val available = result as com.example.data.update.AppUpdateState.UpdateAvailable
+        assertEquals("1.3.18", available.latestVersionName)
+        assertEquals(1181, available.latestVersionCode)
+        assertTrue(available.downloadUrl.endsWith("sms-apk-v1.3.18.apk"))
+
+        // Non-JSON HTML (e.g. proxy/captive portal) returns explicit clear error
+        val htmlResult = mgr.parseLatestReleaseJson("<!DOCTYPE html><html><body>Blocked</body></html>")
+        assertTrue(htmlResult is com.example.data.update.AppUpdateState.Error)
+        assertTrue((htmlResult as com.example.data.update.AppUpdateState.Error).message.contains("JSON"))
+    }
 }
+
 
 
 
